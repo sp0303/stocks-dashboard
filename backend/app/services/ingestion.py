@@ -96,6 +96,77 @@ def _groww_row(rec: dict) -> dict | None:
     return rec
 
 
+#: Axis Securities "Trade Book Report - Equity": a leading blank column, "Date & Time" as
+#: "14-AUG-26 09:34:34", the NSE series fused onto the symbol plus the product
+#: ("BIOCONEQ-Cash N Carry"), ids with a trailing apostrophe, no exchange or ISIN column,
+#: and the per-trade charges broken out. Charge columns are summed into `charges`.
+AXIS_HEADER_MAP = {
+    "date & time": "axis_dt",
+    "scrip": "symbol",
+    "product": "product",
+    "buy/sell": "trade_type",
+    "trade qty": "quantity",
+    "trade price": "price",
+    "order no": "order_id",
+    "trade no": "trade_id",
+    **{c: "chg:" + c for c in (
+        "brokerage", "cgst", "sgst", "igst", "utgst", "stt", "stamp duty", "exchange txn charges",
+        "sebi turnover fees", "other charge")},
+}
+#: Axis products that are delivery equity. Anything else (intraday, F&O) is a separate pool
+#: (R9) and is rejected per row rather than mixed into delivery holdings.
+_AXIS_DELIVERY_PRODUCTS = {"cash n carry", "delivery", "cnc"}
+#: NSE series Axis appends to the symbol; only one trailing series is stripped.
+_NSE_SERIES = ("EQ", "BE", "BZ", "SM", "ST")
+
+
+def _axis_row(rec: dict) -> dict:
+    """Map an Axis trade row onto the Zerodha-shaped fields the loop below expects.
+    Raises ValueError for a non-delivery product or an unreadable timestamp."""
+    from datetime import datetime as dt
+
+    product = _norm(rec.get("product"))
+    if product.lower() not in _AXIS_DELIVERY_PRODUCTS:
+        raise ValueError(f"Axis product '{product}' is not delivery equity; only Cash N Carry is imported")
+    raw = rec.get("axis_dt")
+    ts = raw if isinstance(raw, dt) else dt.strptime(_norm(raw), "%d-%b-%y %H:%M:%S")
+    scrip = _norm(rec.get("symbol")).upper()
+    suffix = "-" + product.upper()
+    if scrip.endswith(suffix):
+        scrip = scrip[: -len(suffix)]
+    series = ""
+    for s in _NSE_SERIES:
+        if scrip.endswith(s) and len(scrip) > len(s):
+            scrip, series = scrip[: -len(s)], s
+            break
+    known = [float(v) for k, v in rec.items() if k.startswith("chg:") and _norm(v) != ""]
+    rec.update(
+        symbol=scrip,
+        series=series,
+        exchange="NSE",                    # Axis prints NSE series codes and no exchange column
+        segment="EQ",
+        trade_date=ts.strftime("%Y-%m-%d"),
+        order_execution_time=ts.strftime("%Y-%m-%d %H:%M:%S"),
+        order_id=_norm(rec.get("order_id")).rstrip("'"),
+        trade_id=_norm(rec.get("trade_id")).rstrip("'"),
+        charges=round(sum(known), 4) if known else None,   # R15: unknown is None, not 0
+    )
+    return rec
+
+
+def _iso_date(v) -> str | None:
+    from datetime import datetime as dt
+
+    if isinstance(v, dt):
+        return v.strftime("%Y-%m-%d")
+    for fmt in ("%d-%b-%Y", "%d-%m-%Y", "%Y-%m-%d"):
+        try:
+            return dt.strptime(_norm(v), fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            pass
+    return None
+
+
 @dataclass
 class ParsedTradebook:
     client_id: str | None
@@ -137,7 +208,7 @@ def _norm(v):
 def parse_tradebook(source, client_id_hint: str | None = None) -> ParsedTradebook:
     """Parse an xlsx path or file-like object into normalized trades.
 
-    Supports Zerodha and Upstox equity tradebook exports and Groww's stock order
+    Supports Zerodha, Upstox and Axis Securities equity tradebook exports and Groww's stock order
     history (detected from the header row). Loaded fully (not read_only) since some Upstox exports carry a
     stale <dimension> tag that truncates read_only iteration to a single row.
     """
@@ -172,6 +243,12 @@ def parse_tradebook(source, client_id_hint: str | None = None) -> ParsedTradeboo
                 m = re.search(r"from\s+([\d-]+)\s+to\s+([\d-]+)", cells[j])
                 if m:
                     date_from, date_to = m.group(1), m.group(2)
+            if c in ("from date", "to date") and j + 1 < len(cells) and cells[j + 1]:
+                d = _iso_date(row[j + 1])
+                if c == "from date":
+                    date_from = d or date_from
+                else:
+                    date_to = d or date_to
         if "execution date and time" in lower and "symbol" in lower:
             header_idx, header_cols, header_map = i, lower, GROWW_HEADER_MAP
             break
@@ -181,6 +258,9 @@ def parse_tradebook(source, client_id_hint: str | None = None) -> ParsedTradeboo
         if "company" in lower and "side" in lower:
             header_idx, header_cols, header_map = i, lower, UPSTOX_HEADER_MAP
             break
+        if "scrip" in lower and "buy/sell" in lower:
+            header_idx, header_cols, header_map = i, lower, AXIS_HEADER_MAP
+            break
 
     if header_idx is None:
         return ParsedTradebook(client_id, date_from, date_to, [], ["Header row not found"], file_client_id,
@@ -188,6 +268,7 @@ def parse_tradebook(source, client_id_hint: str | None = None) -> ParsedTradeboo
 
     is_upstox = header_map is UPSTOX_HEADER_MAP
     is_groww = header_map is GROWW_HEADER_MAP
+    is_axis = header_map is AXIS_HEADER_MAP
     fields = [header_map.get(h) for h in header_cols]
     trades: list[dict] = []
     for r_i, row in enumerate(rows[header_idx + 1 :], start=header_idx + 2):
@@ -203,6 +284,8 @@ def parse_tradebook(source, client_id_hint: str | None = None) -> ParsedTradeboo
         try:
             if is_groww and _groww_row(rec) is None:
                 continue                          # cancelled / rejected order, not a trade
+            if is_axis:
+                _axis_row(rec)
             trade_date = _norm(rec.get("trade_date"))[:10]
             # Validate trade_date format
             from datetime import datetime as dt
@@ -244,7 +327,7 @@ def parse_tradebook(source, client_id_hint: str | None = None) -> ParsedTradeboo
                 "trade_id": _norm(rec.get("trade_id")),
                 "order_id": _norm(rec.get("order_id")),
                 "order_execution_time": order_execution_time,
-                "charges": 0.0,
+                "charges": rec.get("charges", 0.0) if is_axis else 0.0,
             }
             trade["trade_value"] = round(trade["quantity"] * trade["price"], 4)
             if trade["trade_type"] not in ("buy", "sell"):

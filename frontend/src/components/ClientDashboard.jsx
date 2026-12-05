@@ -382,7 +382,7 @@ function UploadBar({ client, onDone }) {
       ) : (
         <div>
           <strong>Manual Kite Tradebook Upload</strong>
-          <div className="sub" style={{ margin: 0 }}>Zerodha equity export (.xlsx). Re-uploads dedupe automatically.</div>
+          <div className="sub" style={{ margin: 0 }}>Zerodha, Upstox, Groww or Axis equity tradebook (.xlsx). Re-uploads dedupe automatically.</div>
           <div className="sub" style={{ margin: '8px 0 0 0', fontSize: 12, color: 'var(--muted)' }}>
             📊 Market data (LTP, prices) from Angel One
           </div>

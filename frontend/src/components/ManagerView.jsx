@@ -90,7 +90,7 @@ export default function ManagerView({ managers, manager, setManager, onOpenClien
       <h2>Add a client</h2>
       <form className="row" onSubmit={addClient}>
         <input placeholder="Client name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-        <input placeholder="Zerodha code (optional)" value={form.client_code} onChange={(e) => setForm({ ...form, client_code: e.target.value })} />
+        <input placeholder="Broker client code (optional)" value={form.client_code} onChange={(e) => setForm({ ...form, client_code: e.target.value })} />
         <button className="btn" disabled={busy || !form.name || !manager}>Add client</button>
       </form>
     </div>
