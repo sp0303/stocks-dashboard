@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Katha AI · portfolio intelligence</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600&family=Source+Code+Pro:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{--g:#00ed64;--gp:#008c34;--gd:#00684a;--gs:#c3f0d2;--td:#001e2b;--t:#003d4f;--ink:#001e2b;--sl:#3d4f5b;--st:#5c6c7a;--mu:#a8b3bc;--hl:#e1e5e8;--hls:#c1ccd6;--hd:#1c2d38;--sf:#f9fbfa;--sfs:#f4f7f6;--sans:Outfit,'Euclid Circular A',system-ui,sans-serif;--mono:'Source Code Pro',ui-monospace,Menlo,monospace}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px;scroll-behavior:smooth}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{margin:0;background:#fff;color:var(--ink);font:400 16px/1.6 var(--sans);overflow-x:clip}
+h1,h2,h3{margin:0;font-weight:500}
+h1{font-size:clamp(40px,6vw,72px);line-height:1.05;letter-spacing:-1.5px}
+h2{font-size:clamp(30px,3.6vw,48px);line-height:1.1;letter-spacing:-.5px}
+h3{font-size:22px;line-height:1.3}
+p{margin:0}a{color:var(--gd)}
+.in{max-width:1200px;margin:0 auto}
+.band{padding:clamp(64px,8vw,120px) max(5vw,16px)}
+.eyebrow{font:600 12px var(--sans);letter-spacing:1px;text-transform:uppercase;color:var(--gd)}
+.lead{font-size:18px;color:var(--sl);max-width:60ch;margin-top:16px}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:10px 22px;border-radius:9999px;font:500 16px var(--sans);text-decoration:none;background:var(--g);color:var(--td);border:1px solid var(--g);transition:background .2s}
+.btn:hover{background:#00d659}.btn:active{background:var(--gp)}
+.btn.o{background:transparent;color:#fff;border-color:#3d4f5b}
+.btn.o:hover{border-color:var(--mu)}
+:focus-visible{outline:2px solid var(--g);outline-offset:3px}
+nav{position:sticky;top:0;z-index:5;background:var(--td);border-bottom:1px solid var(--hd);padding:0 max(5vw,16px)}
+nav .in{display:flex;align-items:center;gap:20px;min-height:64px}
+.logo{display:flex;align-items:center;gap:10px;color:#fff;text-decoration:none;font:600 22px var(--sans);letter-spacing:-.5px}
+.logo em,footer b em{font:600 11px var(--sans);font-style:normal;letter-spacing:.5px;color:var(--td);background:var(--g);border-radius:9999px;padding:2px 7px;margin-left:2px;align-self:center}
+footer b em{margin-left:6px;vertical-align:3px}
+.logo i{width:12px;height:22px;border-radius:50% 50% 50% 50%/70% 70% 30% 30%;background:var(--g);display:inline-block}
+.links{display:flex;align-items:center;gap:4px;margin-left:auto}
+.links a{color:var(--mu);text-decoration:none;font:500 15px var(--sans);padding:10px 12px;border-radius:8px}
+.links a:hover{color:#fff}
+.links .btn,.links .btn:hover{color:var(--td);margin-left:8px;padding:8px 20px;min-height:40px}
+@media(max-width:640px){.links a[href^="#"]{display:none}}
+.hero{background:radial-gradient(900px 500px at 85% 0%,rgba(0,237,100,.14),transparent 60%),var(--td);color:#fff}
+.hg{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:clamp(32px,5vw,72px);align-items:center}
+@media(max-width:920px){.hg{grid-template-columns:minmax(0,1fr)}}
+.hero .eyebrow{color:var(--g)}
+.hero h1{margin-top:16px}
+.hero .lead{color:var(--mu)}
+.cta{display:flex;flex-wrap:wrap;gap:12px;margin-top:32px}
+.facts{display:flex;flex-wrap:wrap;gap:32px 48px;margin-top:48px;padding-top:24px;border-top:1px solid var(--hd)}
+.facts b{display:block;font:500 28px var(--sans);color:#fff;letter-spacing:-.5px}
+.facts span{font-size:14px;color:var(--mu)}
+.app{background:var(--t);border:1px solid #0b5568;border-radius:16px;padding:24px;box-shadow:0 24px 60px rgba(0,0,0,.35)}
+.apphd{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.apphd b{font:500 16px var(--sans)}
+.apphd span{font:13px var(--mono);color:var(--mu)}
+.kp{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:18px}
+@media(max-width:520px){.kp{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.kp div{background:var(--td);border-radius:12px;padding:12px 14px}
+.kp small{display:block;font-size:13px;color:var(--mu);line-height:1.3}
+.kp b{display:block;font:500 20px var(--mono);margin-top:4px}
+.pos{color:var(--g)}.neg{color:#ff8f6b}
+#heroChart{width:100%;height:210px;display:block;margin-top:18px}
+.legend{display:flex;flex-wrap:wrap;gap:18px;font-size:13px;color:var(--mu);margin-top:6px}
+.legend i{display:inline-block;width:18px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
+.mark{font-size:13px;color:var(--mu);margin-top:8px}
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;margin-top:48px}
+@media(max-width:860px){.steps{grid-template-columns:minmax(0,1fr)}}
+.card{background:#fff;border:1px solid var(--hl);border-radius:12px;padding:24px;transition:border-color .2s,box-shadow .2s}
+.card:hover{border-color:var(--hls);box-shadow:0 8px 24px rgba(0,30,43,.06)}
+.card p{color:var(--sl);margin-top:8px}
+.num{width:40px;height:40px;border-radius:9999px;display:grid;place-items:center;background:var(--gs);color:var(--gd);font:600 16px var(--sans);margin-bottom:20px}
+.brokers{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:32px}
+.brokers>span:first-child{font-size:14px;color:var(--st);margin-right:6px}
+.tag{display:inline-flex;align-items:center;padding:4px 12px;border-radius:9999px;font:600 13px var(--sans);background:var(--gs);color:var(--gd)}
+.tag.n{background:var(--sfs);color:var(--st)}
+.aisum{margin-top:14px;background:var(--td);border:1px solid #0b5568;border-radius:12px;padding:12px 14px}
+.aisum span{display:flex;align-items:center;gap:8px;font:600 12px var(--sans);letter-spacing:1px;text-transform:uppercase;color:var(--g)}
+.aisum span b{display:grid;place-items:center;width:20px;height:20px;border-radius:9999px;background:var(--g);color:var(--td);font-size:11px}
+.aisum p{font-size:14px;color:#e1e5e8;margin-top:6px;line-height:1.5}
+.aib{background:radial-gradient(800px 480px at 10% 100%,rgba(0,237,100,.12),transparent 60%),var(--td);color:#fff}
+.aib .eyebrow{color:var(--g)}.aib .lead{color:var(--mu)}
+.aig{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:clamp(32px,5vw,72px);align-items:center}
+@media(max-width:920px){.aig{grid-template-columns:minmax(0,1fr)}}
+.aif{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px 32px;margin-top:40px}
+@media(max-width:560px){.aif{grid-template-columns:minmax(0,1fr)}}
+.aif b{display:grid;place-items:center;width:36px;height:36px;border-radius:10px;background:var(--t);color:var(--g);font-size:17px;border:1px solid #0b5568}
+.aif h3{font-size:18px;margin-top:14px}.aif p{color:var(--mu);font-size:15px;margin-top:6px}.aif a{color:var(--g)}
+.chat{background:#fff;color:var(--ink);border-radius:16px;padding:18px;box-shadow:0 24px 60px rgba(0,0,0,.35);display:flex;flex-direction:column;gap:10px}
+.chd{display:flex;align-items:center;gap:10px;padding-bottom:12px;border-bottom:1px solid var(--hl)}
+.chd b{display:grid;place-items:center;width:32px;height:32px;border-radius:9999px;background:var(--g);color:var(--td)}
+.chd strong{display:block;font-weight:600;line-height:1.2}.chd small{font-size:12px;color:var(--st)}
+.cm{max-width:88%;padding:10px 14px;border-radius:14px;font-size:15px;line-height:1.55}
+.cm.u{align-self:flex-end;background:var(--td);color:#fff;border-bottom-right-radius:4px}
+.cm.a{align-self:flex-start;background:var(--sf);border:1px solid var(--hl);border-bottom-left-radius:4px}
+.ct{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px}.ct span{padding:1px 8px;border-radius:9999px;background:var(--gs);color:var(--gd);font:600 11px var(--sans)}
+.chat .mark{color:var(--st);margin-top:2px}
+.feats{background:var(--sf);border-top:1px solid var(--hl);border-bottom:1px solid var(--hl)}
+.feat{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin-top:48px}
+@media(max-width:960px){.feat{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.feat{grid-template-columns:minmax(0,1fr)}}
+.feat svg{width:100%;height:84px;display:block;margin-bottom:20px;background:var(--td);border-radius:8px}
+.feat .tag{margin-bottom:12px}
+.final{background:var(--td);color:#fff;border-radius:16px;padding:clamp(32px,6vw,64px);display:flex;flex-wrap:wrap;gap:24px 40px;align-items:center;justify-content:space-between}
+.final p{color:var(--mu);margin-top:10px;max-width:52ch}
+.disc{font-size:14px;color:var(--st);margin-top:24px}
+footer{background:var(--td);color:var(--mu);padding:48px max(5vw,16px);font-size:14px}
+footer .in{display:flex;flex-wrap:wrap;gap:16px 40px;justify-content:space-between;align-items:center}
+footer b{color:#fff;font:600 18px var(--sans)}
+footer a{color:var(--mu)}footer a:hover{color:#fff}
+@media(max-width:480px){.links a{padding:8px 6px;font-size:14px;white-space:nowrap}.links .btn,.links .btn:hover{padding:6px 14px;margin-left:4px;min-height:36px}}
+</style>
+</head>
+<body>
+<nav><div class="in">
+  <a class="logo" href="#top"><i></i>katha<em>AI</em></a>
+  <div class="links">
+    <a href="#tradebook">Tradebook</a>
+    <a href="#ai">Katha AI</a>
+    <a href="#features">Features</a>
+    <a href="reports.html">Broker reports</a>
+    <a class="btn" href="/?login=1">Sign in</a>
+  </div>
+</div></nav>
+
+<header class="band hero" id="top"><div class="in hg">
+  <div>
+    <span class="eyebrow">AI portfolio intelligence</span>
+    <h1>Every portfolio has a story. Katha tells yours.</h1>
+    <p class="lead">Upload your tradebook. Katha AI rebuilds your portfolio from every trade, measures it the way a fund would, then explains it in plain language: what you really made on the money you put in, what drove it, and how you did against Nifty.</p>
+    <div class="cta"><a class="btn" href="/?login=1">Get started</a><a class="btn o" href="#ai">Meet Katha AI</a></div>
+    <div class="facts">
+      <div><b>4</b><span>broker formats</span></div>
+      <div><b>490</b><span>stocks screened daily</span></div>
+      <div><b>20</b><span>sectors</span></div>
+    </div>
+  </div>
+  <div class="app" aria-label="Sample portfolio dashboard">
+    <div class="apphd"><b>Portfolio overview</b><span>Apr 2024 – today</span></div>
+    <div class="kp">
+      <div><small>Capital deployed</small><b>₹18.4L</b></div>
+      <div><small>Current value</small><b>₹23.1L</b></div>
+      <div><small>Return</small><b class="pos">+25.5%</b></div>
+      <div><small>Max drawdown</small><b class="neg">−11.2%</b></div>
+    </div>
+    <svg id="heroChart" role="img" aria-label="Sample portfolio growth against Nifty"></svg>
+    <div class="legend"><span><i style="background:#00ed64"></i>Your portfolio</span><span><i style="background:#a8b3bc"></i>Nifty 50, same cash flows</span></div>
+    <div class="aisum"><span><b aria-hidden="true">✦</b>Katha AI summary</span><p>You're well ahead of Nifty since April 2024. Two banking positions did most of the work; your one real drawdown came from small-caps in March.</p></div>
+    <p class="mark">Sample figures for illustration.</p>
+  </div>
+</div></header>
+
+<section class="band" id="tradebook"><div class="in">
+  <span class="eyebrow">The tradebook</span>
+  <h2 style="margin-top:12px">Your broker's file is the only input</h2>
+  <p class="lead">No linked passwords, no manual entry. Export the trade history your broker already gives you and drop it in.</p>
+  <div class="steps">
+    <div class="card"><div class="num">1</div><h3>Export the tradebook</h3><p>Download your trade or order history from the broker's back office, as Excel or CSV.</p></div>
+    <div class="card"><div class="num">2</div><h3>Upload it</h3><p>Katha matches every buy to its sell and applies splits and bonuses. Your original file is kept unchanged, and any row it can't read is listed with the reason.</p></div>
+    <div class="card"><div class="num">3</div><h3>Read your real numbers</h3><p>Holdings, realised and unrealised P&amp;L, daily portfolio value and risk, updated with live prices.</p></div>
+  </div>
+  <div class="brokers"><span>Supported:</span><span class="tag">Zerodha Console</span><span class="tag">Groww</span><span class="tag">Upstox</span><span class="tag">Axis Securities</span><span class="tag n">More on request</span></div>
+</div></section>
+
+<section class="band aib" id="ai"><div class="in aig">
+  <div>
+    <span class="eyebrow">Katha AI</span>
+    <h2 style="margin-top:12px">An analyst that has read every trade you made</h2>
+    <p class="lead">Katha means story. The AI sits on top of the numbers, explains what moved your returns, and answers questions in plain language, always from your own figures.</p>
+    <div class="aif">
+      <div><b aria-hidden="true">✦</b><h3>AI summaries</h3><p>A plain-language story of each month: what drove returns, what dragged, and how far you were from Nifty.</p></div>
+      <div><b aria-hidden="true">?</b><h3>Ask your portfolio</h3><p>"Why did my return drop in March?" Katha looks up your own trades and figures before it answers.</p></div>
+      <div><b aria-hidden="true">✓</b><h3>AI-scored research</h3><p>11,566 broker reports checked against what the stocks did next. <a href="reports.html">See whose targets come true</a>.</p></div>
+      <div><b aria-hidden="true">↔</b><h3>AI integrations</h3><p>Use your portfolio with the AI assistants you already use, such as Claude, through a read-only connection.</p></div>
+    </div>
+  </div>
+  <div class="chat" aria-label="Sample Katha AI conversation">
+    <div class="chd"><b aria-hidden="true">✦</b><div><strong>Katha AI</strong><small>Your portfolio · read-only</small></div></div>
+    <div class="cm u">Why did my return fall in March?</div>
+    <div class="cm a"><div class="ct"><span>Looked up March returns</span><span>Looked up holdings</span></div>Your portfolio fell 6.8% in March, 2.1 points more than Nifty. Most of it came from two small-cap positions that were 31% of your book. The ₹1.5L you added on 12 March went in near the month's high.</div>
+    <div class="cm u">What would have cushioned it?</div>
+    <div class="cm a">Your large-cap holdings fell 3.9%, close to Nifty. Had the small-caps been 15% of the book, as they were in January, March would have been about 4.6% down.</div>
+    <p class="mark">Sample conversation for illustration.</p>
+  </div>
+</div></section>
+
+<section class="band feats" id="features"><div class="in">
+  <span class="eyebrow">What you get</span>
+  <h2 style="margin-top:12px">Measured honestly, not flatteringly</h2>
+  <p class="lead">Most apps divide profit by whatever you bought. Katha separates the money you put in from profits you reinvested, so the percentage means something.</p>
+  <div class="feat" id="feat"></div>
+</div></section>
+
+<section class="band"><div class="in">
+  <div class="final">
+    <div><h2>See your own portfolio the honest way</h2><p>Sign in, upload one tradebook, and see your real numbers.</p></div>
+    <a class="btn" href="/?login=1">Sign in to upload</a>
+  </div>
+  <p class="disc">Katha AI is an analytics tool, not investment advice, and is not a SEBI-registered adviser.</p>
+</div></section>
+
+<footer><div class="in">
+  <span><b>katha<em>AI</em></b> &nbsp;AI portfolio intelligence for Indian equity investors</span>
+  <span><a href="/?login=1">Sign in</a> · <a href="#ai">Katha AI</a> · <a href="#features">Features</a> · <a href="reports.html">Broker reports</a></span>
+</div></footer>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const G='#00ed64',GM='#00a35c',M='#a8b3bc',L='#1c2d38',T='#003d4f',PU='#7b3ff2',OR='#fa6e39';
+const F=[
+ ['Returns','Capital deployed, not money churned','Return is measured on the most cash you ever had in the market at once, so selling and re-buying never inflates it.',`<rect x="20" y="50" width="50" height="22" rx="3" fill="${T}"/><rect x="90" y="28" width="50" height="44" rx="3" fill="${GM}"/><rect x="160" y="40" width="50" height="32" rx="3" fill="${T}"/><rect x="230" y="14" width="50" height="58" rx="3" fill="${G}"/>`],
+ ['Risk','Daily time-weighted risk','CAGR, Sharpe, volatility, beta and maximum drawdown from a daily portfolio value, not one point per trade.',`<polyline points="10,64 50,52 90,56 130,34 170,44 210,24 250,32 310,14" fill="none" stroke="${G}" stroke-width="2.5"/><polyline points="130,34 170,44" fill="none" stroke="${OR}" stroke-width="3"/>`],
+ ['Benchmark','Against Nifty, fairly','The benchmark buys Nifty with exactly your cash flows on the same days, so the comparison is like for like.',`<polyline points="10,68 70,56 130,46 190,34 250,24 310,12" fill="none" stroke="${G}" stroke-width="2.5"/><polyline points="10,68 70,63 130,58 190,51 250,45 310,38" fill="none" stroke="${M}" stroke-width="2" stroke-dasharray="5 4"/>`],
+ ['XIRR','XIRR when it means something','Money-weighted return is shown only after a full year and only when it converges, and it is labelled as such.',`<circle cx="160" cy="42" r="26" fill="none" stroke="${L}" stroke-width="8"/><circle cx="160" cy="42" r="26" fill="none" stroke="${G}" stroke-width="8" stroke-linecap="round" stroke-dasharray="110 200" transform="rotate(-90 160 42)"/>`],
+ ['Accounts','Many accounts, one book','Advisers and families see every client or Kite account separately and together, from the same engine.',`<rect x="20" y="12" width="80" height="24" rx="6" fill="${T}"/><rect x="120" y="12" width="80" height="24" rx="6" fill="${T}"/><rect x="220" y="12" width="80" height="24" rx="6" fill="${PU}"/><rect x="20" y="48" width="280" height="24" rx="6" fill="none" stroke="${G}" stroke-width="1.5"/>`],
+ ['Market','Screener and live market','A daily ranked screen of 490 stocks across 20 sectors, holdings heatmap, P&amp;L calendar and F&amp;O expiry badges.',[...Array(24)].map((_,i)=>`<rect x="${18+(i%8)*36}" y="${10+Math.floor(i/8)*22}" width="32" height="18" rx="3" fill="${[G,T,GM,L,G,OR][(i*5)%6]}" opacity="${.5+((i*3)%5)/10}"/>`).join('')],
+];
+$('#feat').innerHTML=F.map(([k,t,d,s])=>`<div class="card"><svg viewBox="0 0 320 84" aria-hidden="true">${s}</svg><span class="tag">${k}</span><h3>${t}</h3><p>${d}</p></div>`).join('');
+
+const svg=$('#heroChart');
+const P=[100,103,101,108,112,109,117,121,115,124,131,128,136,142,138,147,152,149,158,163,156,165,171,176];
+const N=[100,101,102,104,105,104,108,109,107,110,113,112,115,117,115,119,121,120,123,125,122,126,128,130];
+function draw(){const w=svg.clientWidth||500,h=210,p=10,mx=180,mn=95;const xy=a=>a.map((v,i)=>[p+i*(w-2*p)/(a.length-1),h-p-(v-mn)/(mx-mn)*(h-2*p)]);
+const pts=a=>xy(a).map(q=>q.map(n=>n.toFixed(1)).join(',')).join(' ');const pp=xy(P);
+svg.setAttribute('viewBox',`0 0 ${w} ${h}`);
+svg.innerHTML=`<defs><linearGradient id="hg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${G}" stop-opacity=".28"/><stop offset="1" stop-color="${G}" stop-opacity="0"/></linearGradient></defs>${[0,1,2,3].map(i=>`<line x1="0" x2="${w}" y1="${p+i*(h-2*p)/3}" y2="${p+i*(h-2*p)/3}" stroke="#0b5568"/>`).join('')}<polygon points="${pts(P)} ${pp.at(-1)[0]},${h-p} ${p},${h-p}" fill="url(#hg)"/><polyline points="${pts(N)}" fill="none" stroke="${M}" stroke-width="2" stroke-dasharray="5 4"/><polyline points="${pts(P)}" fill="none" stroke="${G}" stroke-width="3"/><circle cx="${pp.at(-1)[0]}" cy="${pp.at(-1)[1]}" r="5" fill="${G}" stroke="#003d4f" stroke-width="2"/>`}
+new ResizeObserver(draw).observe(svg);
+}
+</script>
+</body>
+</html>

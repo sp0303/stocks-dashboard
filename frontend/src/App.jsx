@@ -93,7 +93,15 @@ function ThemeToggle() {
 // Login gate: no valid token → show Login; otherwise the dashboard, scoped to the role.
 export default function App() {
   const [auth, setAuthState] = useState(() => (getToken() ? getAuth() : null))
-  if (!auth) return <Login onLoggedIn={setAuthState} />
+  if (!auth) {
+    // Signed-out visitors land on the static marketing page; its CTAs come back with ?login=1.
+    const q = new URLSearchParams(window.location.search)
+    if (window.location.pathname === '/' && !q.has('login') && !q.toString()) {
+      window.location.replace('/welcome/index.html')
+      return null
+    }
+    return <Login onLoggedIn={setAuthState} />
+  }
   if (auth.role === 'investor') return <InvestorHome auth={auth} />
   return <Dashboard auth={auth} />
 }
