@@ -14,7 +14,7 @@ export function getAuth() {
 export function setAuth(a) {
   try { a ? localStorage.setItem('pi_auth', JSON.stringify(a)) : localStorage.removeItem('pi_auth') } catch { /* ignore */ }
 }
-export function logout() { setToken(null); setAuth(null); window.location.reload() }
+export function logout() { setToken(null); setAuth(null); window.location.replace('/welcome/index.html') }
 
 async function req(path, opts = {}) {
   const token = getToken()
