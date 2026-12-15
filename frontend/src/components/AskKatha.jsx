@@ -15,7 +15,9 @@ export default function AskKatha({ clientId }) {
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState(null)
+  const [on, setOn] = useState(false)  // hidden until the server says Gemini is configured
   const end = useRef(null)
+  useEffect(() => { api.authConfig().then((c) => setOn(!!c?.ai)).catch(() => setOn(false)) }, [])
   useEffect(() => { setMsgs([]); setErr(null) }, [clientId])
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }) }, [msgs, busy, open])
 
@@ -32,6 +34,7 @@ export default function AskKatha({ clientId }) {
     } finally { setBusy(false) }
   }
 
+  if (!on) return null
   return (
     <>
       <button aria-label="Ask Katha" onClick={() => setOpen((o) => !o)} style={S.fab}>

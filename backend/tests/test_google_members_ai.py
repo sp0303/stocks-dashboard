@@ -1,6 +1,8 @@
 """Google sign-in/sign-up, investor isolation, admin member access, and Katha AI chat.
 Isolated JsonStore; Google tokeninfo and Gemini are faked (no network)."""
+import os
 import sys
+import uuid
 from pathlib import Path
 
 import pytest
@@ -15,7 +17,9 @@ from app.services import gemini
 
 @pytest.fixture()
 def c(tmp_path, monkeypatch):
-    monkeypatch.setattr(settings, "mongodb_url", "")
+    # PI_TEST_MONGO_URL=mongodb://127.0.0.1:27099 runs the same tests on MongoStore (fresh db each).
+    monkeypatch.setattr(settings, "mongodb_url", os.environ.get("PI_TEST_MONGO_URL", ""))
+    monkeypatch.setattr(settings, "mongodb_db", "pitest_" + uuid.uuid4().hex[:10])
     monkeypatch.setattr(settings, "data_dir", str(tmp_path))
     monkeypatch.setattr(settings, "admin_password", "adminpass")
     monkeypatch.setattr(settings, "auth_secret", "test-secret")

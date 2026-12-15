@@ -880,6 +880,7 @@ class MongoStore(BaseStore):
         await self.db.clients.create_index("client_code")
         await self.db.members.create_index("email")
         await self.db.members.create_index("google_sub")
+        await self.db.members.create_index("id")  # looked up on every member request
         await self.db.uploads.create_index([("client_id", 1), ("version", -1)])
         await self.db.watchlists.create_index(
             [("owner_type", 1), ("owner_id", 1)], unique=True
