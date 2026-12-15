@@ -1,4 +1,4 @@
-"""Basic password auth + session tokens (Phase 1; Google auth planned later).
+"""Password + Google sign-in auth and session tokens.
 
 Two roles:
   * admin   — the Super Admin. One password (settings.admin_password / ADMIN_PASSWORD).
@@ -82,16 +82,65 @@ def verify_token(token: str) -> dict | None:
 # ── identity + FastAPI dependencies ───────────────────────────────
 @dataclass
 class Identity:
-    role: str                       # 'admin' | 'manager'
+    role: str                       # 'admin' | 'manager' | 'investor'
     manager_id: str | None = None
+    client_id: str | None = None    # investor: their own book
+    member_id: str | None = None    # set for Google sign-ins
 
 
-def get_identity(authorization: str = Header(default="")) -> Identity:
+ROLES = ("admin", "manager", "investor")
+
+
+async def get_identity(authorization: str = Header(default="")) -> Identity:
     token = authorization[7:].strip() if authorization[:7].lower() == "bearer " else ""
     body = verify_token(token) if token else None
-    if not body or body.get("role") not in ("admin", "manager"):
+    if not body or body.get("role") not in ROLES:
         raise HTTPException(401, "not authenticated")
-    return Identity(role=body["role"], manager_id=body.get("manager_id"))
+    if body.get("member_id"):
+        # Google members: the admin can turn access off or change a role at any time, so the
+        # token only holds while the member is active and still has the role it was issued for.
+        from app.store import get_store
+        m = await get_store().get_member(body["member_id"])
+        if not m or m.get("status") == "DISABLED" or (m.get("role") or "investor") != body["role"]:
+            raise HTTPException(401, "session ended; please sign in again")
+    elif body["role"] == "investor":
+        raise HTTPException(401, "not authenticated")
+    return Identity(role=body["role"], manager_id=body.get("manager_id"),
+                    client_id=body.get("client_id"), member_id=body.get("member_id"))
+
+
+# ── Google sign-in ────────────────────────────────────────────────
+GOOGLE_ISSUERS = ("accounts.google.com", "https://accounts.google.com")
+
+
+def verify_google_credential(credential: str) -> dict:
+    """Verify a Google Identity Services ID token with Google's tokeninfo endpoint (POST body,
+    never the URL). Checks audience, issuer, expiry and a verified email. Returns the claims."""
+    import httpx
+
+    if not settings.google_client_id.strip():
+        raise HTTPException(503, "Google sign-in is not configured")
+    try:
+        r = httpx.post("https://oauth2.googleapis.com/tokeninfo",
+                       data={"id_token": credential}, timeout=10)
+    except httpx.HTTPError:
+        raise HTTPException(502, "could not reach Google to verify sign-in")
+    if r.status_code != 200:
+        raise HTTPException(401, "Google sign-in was not valid")
+    c = r.json()
+    if c.get("aud") != settings.google_client_id.strip():
+        raise HTTPException(401, "Google sign-in was for a different app")
+    if c.get("iss") not in GOOGLE_ISSUERS:
+        raise HTTPException(401, "Google sign-in issuer not recognised")
+    if float(c.get("exp", 0)) < time.time():
+        raise HTTPException(401, "Google sign-in expired")
+    if str(c.get("email_verified")).lower() != "true" or not c.get("email") or not c.get("sub"):
+        raise HTTPException(401, "Google account email is not verified")
+    return c
+
+
+def admin_emails() -> set[str]:
+    return {e.strip().lower() for e in settings.admin_emails.split(",") if e.strip()}
 
 
 def require_admin(ident: Identity = Depends(get_identity)) -> Identity:
@@ -102,15 +151,20 @@ def require_admin(ident: Identity = Depends(get_identity)) -> Identity:
 
 def require_manager_scope(manager_id: str, ident: Identity = Depends(get_identity)) -> Identity:
     """Path has {manager_id}: admin sees any, a manager sees only their own."""
-    if ident.role == "admin" or ident.manager_id == manager_id:
+    if ident.role == "admin" or (ident.role == "manager" and ident.manager_id == manager_id):
         return ident
     raise HTTPException(403, "you can only access your own book")
 
 
 async def require_client_access(client_id: str, ident: Identity = Depends(get_identity)) -> Identity:
-    """Path has {client_id}: admin sees any, a manager only clients they own."""
+    """Path has {client_id}: admin sees any, a manager only clients they own, an investor only
+    their own book."""
     if ident.role == "admin":
         return ident
+    if ident.role == "investor":
+        if ident.client_id and ident.client_id == client_id:
+            return ident
+        raise HTTPException(403, "you can only access your own portfolio")
     from app.store import get_store
     client = await get_store().get_client(client_id)
     if not client or client.get("portfolio_manager_id") != ident.manager_id:

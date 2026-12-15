@@ -305,7 +305,7 @@ async def remove_manager_watchlist_symbol(manager_id: str, watchlist_id: str, sy
 
 # ── Client watchlist ───────────────────────────────────────────────
 @router.get("/clients/{client_id}/watchlist")
-async def get_client_watchlist(client_id: str):
+async def get_client_watchlist(client_id: str, _ws: auth.Identity = Depends(auth.require_client_access)):
     store = get_store()
     if not await store.get_client(client_id):
         raise HTTPException(404, "client not found")
@@ -314,7 +314,7 @@ async def get_client_watchlist(client_id: str):
 
 
 @router.post("/clients/{client_id}/watchlist")
-async def add_client_symbol(client_id: str, body: WatchlistAdd):
+async def add_client_symbol(client_id: str, body: WatchlistAdd, _ws: auth.Identity = Depends(auth.require_client_access)):
     store = get_store()
     if not await store.get_client(client_id):
         raise HTTPException(404, "client not found")
@@ -330,7 +330,7 @@ async def add_client_symbol(client_id: str, body: WatchlistAdd):
 
 
 @router.patch("/clients/{client_id}/watchlist/{symbol}")
-async def update_client_symbol(client_id: str, symbol: str, body: WatchlistEntryUpdate):
+async def update_client_symbol(client_id: str, symbol: str, body: WatchlistEntryUpdate, _ws: auth.Identity = Depends(auth.require_client_access)):
     store = get_store()
     if not await store.get_client(client_id):
         raise HTTPException(404, "client not found")
@@ -341,7 +341,7 @@ async def update_client_symbol(client_id: str, symbol: str, body: WatchlistEntry
 
 
 @router.delete("/clients/{client_id}/watchlist/{symbol}")
-async def remove_client_symbol(client_id: str, symbol: str):
+async def remove_client_symbol(client_id: str, symbol: str, _ws: auth.Identity = Depends(auth.require_client_access)):
     store = get_store()
     entries = await store.remove_watchlist_symbol("CLIENT", client_id, symbol)
     return {"data": _priced(entries)}

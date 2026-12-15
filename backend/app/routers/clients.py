@@ -384,8 +384,12 @@ async def manager_trade_log(manager_id: str, _: auth.Identity = Depends(auth.req
 @router.get("/clients")
 async def list_all_clients(ident: auth.Identity = Depends(auth.get_identity)):
     store = get_store()
-    # Admin sees the whole book; a manager sees only their own clients.
-    clients = await store.list_clients(None if ident.role == "admin" else ident.manager_id)
+    # Admin sees the whole book; a manager only their own clients; an investor only themselves.
+    if ident.role == "investor":
+        c = await store.get_client(ident.client_id) if ident.client_id else None
+        clients = [c] if c else []
+    else:
+        clients = await store.list_clients(None if ident.role == "admin" else ident.manager_id)
     for c in clients:
         c["trade_count"] = await store.count_trades(c["id"])
     return {"data": clients}
@@ -394,7 +398,7 @@ async def list_all_clients(ident: auth.Identity = Depends(auth.get_identity)):
 @router.post("/clients")
 async def create_client(body: ClientCreate, ident: auth.Identity = Depends(auth.get_identity)):
     store = get_store()
-    if ident.role != "admin" and ident.manager_id != body.portfolio_manager_id:
+    if ident.role != "admin" and (ident.role != "manager" or ident.manager_id != body.portfolio_manager_id):
         raise HTTPException(403, "you can only add clients under your own account")
     if not await store.get_manager(body.portfolio_manager_id):
         raise HTTPException(404, "portfolio manager not found")

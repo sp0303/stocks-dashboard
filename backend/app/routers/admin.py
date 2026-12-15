@@ -1,9 +1,10 @@
-"""Super-admin routes: manage portfolio managers (no auth in Phase 1)."""
+"""Super-admin routes: managers and members (Google sign-ins)."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 
 from app.config import settings
 from app.models.schemas import ManagerCreate, ManagerUpdate
@@ -89,3 +90,66 @@ async def platform_overview():
             "active_managers": sum(1 for m in managers if m.get("status") == "ACTIVE"),
         }
     }
+
+
+# ── Members (Google sign-ins): role, access and manager mapping ───
+class MemberPatch(BaseModel):
+    role: str | None = None             # investor | manager | admin
+    status: str | None = None           # ACTIVE | DISABLED
+    manager_id: str | None = None       # investor: the manager who looks after their book
+    unassign: bool = False              # investor: clear the manager
+
+
+@router.get("/members")
+async def list_members():
+    store = get_store()
+    managers = {m["id"]: m for m in await store.list_managers()}
+    out = []
+    for m in await store.list_members():
+        c = await store.get_client(m["client_id"]) if m.get("client_id") else None
+        assigned = (c or {}).get("portfolio_manager_id")
+        out.append({
+            **{k: m.get(k) for k in ("id", "email", "name", "picture", "role", "status",
+                                     "created_at", "last_login_at", "manager_id", "client_id")},
+            "trade_count": await store.count_trades(c["id"]) if c else 0,
+            "assigned_manager_id": assigned,
+            "assigned_manager_name": (managers.get(assigned) or {}).get("name"),
+        })
+    out.sort(key=lambda r: r.get("created_at") or "", reverse=True)
+    return {"data": out}
+
+
+@router.patch("/members/{member_id}")
+async def update_member(member_id: str, body: MemberPatch, ident: auth.Identity = Depends(auth.require_admin)):
+    store = get_store()
+    m = await store.get_member(member_id)
+    if not m:
+        raise HTTPException(404, "member not found")
+    if ident.member_id == member_id and (body.status == "DISABLED" or (body.role and body.role != "admin")):
+        raise HTTPException(400, "you cannot remove your own admin access")
+    patch: dict = {}
+    if body.status is not None:
+        if body.status not in ("ACTIVE", "DISABLED"):
+            raise HTTPException(400, "status must be ACTIVE or DISABLED")
+        patch["status"] = body.status
+    if body.role is not None:
+        if body.role not in auth.ROLES:
+            raise HTTPException(400, "role must be investor, manager or admin")
+        patch["role"] = body.role
+        if body.role == "manager" and not m.get("manager_id"):
+            existing = next((x for x in await store.list_managers()
+                             if (x.get("email") or "").strip().lower() == m["email"]), None)
+            mgr = existing or await store.create_manager({
+                "name": m.get("name") or m["email"], "email": m["email"], "firm": None,
+                "status": "ACTIVE", "created_at": _now(), "password_hash": None,
+            })
+            patch["manager_id"] = mgr["id"]
+    if body.manager_id is not None or body.unassign:
+        if not m.get("client_id"):
+            raise HTTPException(400, "this member has no portfolio yet (they must sign in once)")
+        if body.manager_id and not await store.get_manager(body.manager_id):
+            raise HTTPException(404, "manager not found")
+        await store.update_client(m["client_id"], {"portfolio_manager_id": None if body.unassign else body.manager_id})
+    if patch:
+        m = await store.update_member(member_id, patch) or m
+    return {"data": {k: m.get(k) for k in ("id", "email", "role", "status", "manager_id", "client_id")}}

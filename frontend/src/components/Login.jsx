@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { api, setToken, setAuth } from '../api.js'
 
 // Theme toggle mirrors the rest of the app: same 'theme' key + data-theme attribute, so the
@@ -14,8 +14,51 @@ function useTheme() {
   return [isDark, () => setTheme(isDark ? 'light' : 'dark')]
 }
 
-// Basic password gate (Google auth planned later). Manager (email + password, scoped to their
-// own clients) is the default; Super Admin logs in with a password.
+// Google Identity Services button. Signs in or signs up (new people get the investor role and
+// their own empty book). Only the public client ID comes from the server; no secret here.
+function GoogleButton({ onLoggedIn, setErr }) {
+  const ref = useRef(null)
+  const [cid, setCid] = useState(undefined)
+  useEffect(() => { api.authConfig().then((c) => setCid(c.google_client_id || null)).catch(() => setCid(null)) }, [])
+  useEffect(() => {
+    if (!cid || !ref.current) return
+    const render = () => {
+      window.google.accounts.id.initialize({
+        client_id: cid,
+        callback: async ({ credential }) => {
+          setErr(null)
+          try {
+            const d = await api.googleLogin(credential)
+            const a = { role: d.role, manager: d.manager || null, client: d.client || null, member: d.member || null }
+            setToken(d.token); setAuth(a); onLoggedIn(a)
+          } catch (e) { setErr(e.message || 'Google sign-in failed') }
+        },
+      })
+      window.google.accounts.id.renderButton(ref.current, { theme: 'outline', size: 'large', text: 'continue_with', width: 304 })
+    }
+    if (window.google?.accounts?.id) { render(); return }
+    let sc = document.getElementById('gsi-client')
+    if (!sc) {
+      sc = document.createElement('script')
+      sc.id = 'gsi-client'; sc.src = 'https://accounts.google.com/gsi/client'; sc.async = true
+      document.head.appendChild(sc)
+    }
+    sc.addEventListener('load', render)
+    return () => sc.removeEventListener('load', render)
+  }, [cid])
+  if (!cid) return null
+  return (
+    <>
+      <div ref={ref} style={{ display: 'flex', justifyContent: 'center', minHeight: 44 }} />
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--muted, #888)', fontSize: 12 }}>
+        <span style={{ flex: 1, height: 1, background: 'var(--border, #ddd)' }} />or with a password<span style={{ flex: 1, height: 1, background: 'var(--border, #ddd)' }} />
+      </div>
+    </>
+  )
+}
+
+// Google sign-in for everyone; managers (email + password) and Super Admin (password) can
+// still use the password form.
 export default function Login({ onLoggedIn }) {
   const [isDark, toggleTheme] = useTheme()
   const [role, setRole] = useState('manager')
@@ -53,8 +96,9 @@ export default function Login({ onLoggedIn }) {
         width: 360, maxWidth: '92vw', background: 'var(--surface, #fff)', padding: 28,
         borderRadius: 14, boxShadow: '0 8px 40px rgba(0,0,0,.08)', display: 'flex', flexDirection: 'column', gap: 14,
       }}>
-        <div style={{ fontWeight: 700, fontSize: 20 }}>Portfolio·Intelligence</div>
-        <div style={{ color: 'var(--muted, #888)', fontSize: 13, marginTop: -8 }}>Sign in to continue</div>
+        <div style={{ fontWeight: 700, fontSize: 20 }}>Katha<span style={{ color: 'var(--up, #0f7a5a)' }}> AI</span></div>
+        <div style={{ color: 'var(--muted, #888)', fontSize: 13, marginTop: -8 }}>Sign in or create your account</div>
+        <GoogleButton onLoggedIn={onLoggedIn} setErr={setErr} />
 
         <div style={{ display: 'flex', gap: 8 }}>
           <button type="button" className={role === 'manager' ? 'btn' : ''}

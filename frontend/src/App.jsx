@@ -9,6 +9,7 @@ const ClientDashboard = lazy(() => import('./components/ClientDashboard.jsx'))
 const Watchlist = lazy(() => import('./components/Watchlist.jsx'))
 const SectorResearch = lazy(() => import('./components/SectorResearch.jsx'))
 const MyBoard = lazy(() => import('./components/MyBoard.jsx'))
+const AskKatha = lazy(() => import('./components/AskKatha.jsx'))
 
 // Small pill showing the live market-data source. Angel One when connected, otherwise
 // the app is running on the Yahoo fallback. Polls every 60s.
@@ -93,7 +94,41 @@ function ThemeToggle() {
 export default function App() {
   const [auth, setAuthState] = useState(() => (getToken() ? getAuth() : null))
   if (!auth) return <Login onLoggedIn={setAuthState} />
+  if (auth.role === 'investor') return <InvestorHome auth={auth} />
   return <Dashboard auth={auth} />
+}
+
+const BRAND = <div className="brand">Katha<span>·</span>AI</div>
+
+function SignOut() {
+  return (
+    <button onClick={logout} title="Sign out" style={{
+      background: 'none', border: '1px solid var(--border, #ddd)', borderRadius: 8,
+      padding: '4px 10px', cursor: 'pointer', fontSize: 12, marginLeft: 8,
+    }}>Sign out</button>
+  )
+}
+
+// A self-serve investor (Google sign-up) sees only their own book: upload, analytics, Katha AI.
+function InvestorHome({ auth }) {
+  const client = auth.client
+  if (!client) { logout(); return null }
+  return (
+    <div>
+      <div className="topbar">
+        {BRAND}
+        <span style={{ fontSize: 12, color: 'var(--muted)', marginLeft: 'auto' }}>{auth.member?.name || auth.member?.email || 'My portfolio'}</span>
+        <SignOut />
+        <ThemeToggle />
+      </div>
+      <div className="wrap">
+        <Suspense fallback={<Loading what="page" />}>
+          <ClientDashboard client={client} />
+          <AskKatha clientId={client.id} />
+        </Suspense>
+      </div>
+    </div>
+  )
 }
 
 function Dashboard({ auth }) {
@@ -154,7 +189,7 @@ function Dashboard({ auth }) {
   return (
     <div>
       <div className="topbar">
-        <div className="brand">Portfolio<span>·</span>Intelligence</div>
+        {BRAND}
         {isAdmin && (
           <div className="persona">
             <button className={persona === 'admin' ? 'on' : ''} onClick={() => switchPersona('admin')}>Super Admin</button>
@@ -173,10 +208,7 @@ function Dashboard({ auth }) {
         <span style={{ fontSize: 12, color: 'var(--muted)', marginLeft: 8 }}>
           {isAdmin ? 'Super Admin' : (auth.manager?.name || 'Manager')}
         </span>
-        <button onClick={logout} title="Sign out" style={{
-          background: 'none', border: '1px solid var(--border, #ddd)', borderRadius: 8,
-          padding: '4px 10px', cursor: 'pointer', fontSize: 12, marginLeft: 8,
-        }}>Sign out</button>
+        <SignOut />
         <ThemeToggle />
       </div>
 
@@ -192,7 +224,7 @@ function Dashboard({ auth }) {
         {managers.loading || restoring ? <Loading what="workspace" /> : managers.error ? <ErrorBox error={managers.error} /> : (
           <Suspense fallback={<Loading what="page" />}>
             {client ? (
-              <ClientDashboard client={client} />
+              <><ClientDashboard client={client} /><AskKatha clientId={client.id} /></>
             ) : persona === 'admin' ? (
               <SuperAdmin onOpenManager={(m) => { setManager(m); setPersona('manager'); refreshManagers() }} />
             ) : managerPage === 'watchlist' && manager ? (

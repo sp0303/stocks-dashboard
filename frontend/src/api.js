@@ -21,7 +21,7 @@ async function req(path, opts = {}) {
   const headers = { ...(opts.headers || {}) }
   if (token) headers.Authorization = `Bearer ${token}`
   const res = await fetch(`${BASE}${path}`, { ...opts, headers })
-  if (res.status === 401 && !path.startsWith('/api/auth/login')) {
+  if (res.status === 401 && !path.startsWith('/api/auth/login') && !path.startsWith('/api/auth/google')) {
     setToken(null); setAuth(null)
     window.location.reload()                       // session gone → back to the login gate
     throw new Error('Session expired — please log in again')
@@ -80,6 +80,17 @@ export const api = {
   // ── auth ──
   login: (body) => _postJson('/api/auth/login', body).then((r) => r.data),
   me: () => req('/api/auth/me').then((r) => r.data),
+  authConfig: () => req('/api/auth/config').then((r) => r.data),
+  googleLogin: (credential) => _postJson('/api/auth/google', { credential }).then((r) => r.data),
+
+  // ── Katha AI (Gemini; figures only) ──
+  aiChat: (clientId, messages) => _postJson(`/api/clients/${clientId}/ai/chat`, { messages }).then((r) => r.data),
+  aiSummary: (clientId) => req(`/api/clients/${clientId}/ai/summary`).then((r) => r.data),
+
+  // ── Super Admin: members (Google sign-ins) ──
+  members: () => req('/api/admin/members').then((r) => r.data),
+  updateMember: (id, body) =>
+    req(`/api/admin/members/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.data),
   changePassword: (body) => _postJson('/api/auth/change-password', body).then((r) => r.data),
 
   // ── ORB engine (read-only; the engine is paper-only and places no orders) ──

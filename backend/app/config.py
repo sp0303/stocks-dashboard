@@ -105,6 +105,16 @@ class Settings(BaseSettings):
     # CORS — the React dev server / GitHub Pages origin
     cors_origins: str = "*"
 
+    # Google sign-in (Google Identity Services ID token). Only the public OAuth client ID is
+    # needed to verify tokens; empty disables the Google button. ADMIN_EMAILS: comma list of
+    # Google emails that become super admin on first sign-in.
+    google_client_id: str = ""
+    admin_emails: str = ""
+
+    # Gemini (Katha AI summaries + chat). Empty key = AI chat off; summaries fall back.
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.5-flash"
+
     # Ollama — local, free narration provider (tried before Cloudflare). Requires
     # `ollama serve` running on the same host with the model already pulled.
     ollama_enabled: bool = False

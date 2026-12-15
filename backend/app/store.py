@@ -110,6 +110,13 @@ class BaseStore:
     async def delete_manager(self, mid: str) -> bool: ...
 
     # clients
+    # Members: people who sign in with Google (role investor | manager | admin).
+    async def list_members(self) -> list[dict]: ...
+    async def get_member(self, mid: str) -> dict | None: ...
+    async def find_member(self, google_sub: str, email: str) -> dict | None: ...
+    async def create_member(self, doc: dict) -> dict: ...
+    async def update_member(self, mid: str, patch: dict) -> dict | None: ...
+
     async def list_clients(self, manager_id: str | None = None) -> list[dict]: ...
     async def get_client(self, cid: str) -> dict | None: ...
     async def get_client_by_code(self, code: str) -> dict | None: ...
@@ -248,6 +255,7 @@ class JsonStore(BaseStore):
             "managers": [], "clients": [], "uploads": [], "trades": [], "watchlists": [],
             "tags": [], "trade_tags": [], "dividends": [], "benchmark_prices": {},
             "corporate_actions": [], "classifications": {}, "thesis": {}, "boards": [],
+            "members": [],
         }
 
     async def init(self) -> None:
@@ -255,7 +263,7 @@ class JsonStore(BaseStore):
         if self.path.exists():
             self._db = json.loads(self.path.read_text() or "{}")
             for k in ("managers", "clients", "uploads", "trades", "watchlists", "tags",
-                      "trade_tags", "dividends", "corporate_actions", "boards"):
+                      "trade_tags", "dividends", "corporate_actions", "boards", "members"):
                 self._db.setdefault(k, [])
             self._db.setdefault("benchmark_prices", {})
             self._db.setdefault("classifications", {})
@@ -306,6 +314,33 @@ class JsonStore(BaseStore):
             ]
             self._flush()
             return len(self._db["managers"]) < before
+
+    async def list_members(self):
+        return list(self._db["members"])
+
+    async def get_member(self, mid):
+        return next((m for m in self._db["members"] if m["id"] == mid), None)
+
+    async def find_member(self, google_sub, email):
+        email = (email or "").strip().lower()
+        return next((m for m in self._db["members"] if m.get("google_sub") == google_sub), None) or \
+            next((m for m in self._db["members"] if email and m.get("email") == email), None)
+
+    async def create_member(self, doc):
+        doc["id"] = doc.get("id") or _new_id()
+        async with self._lock:
+            self._db["members"].append(doc)
+            self._flush()
+        return doc
+
+    async def update_member(self, mid, patch):
+        async with self._lock:
+            m = await self.get_member(mid)
+            if not m:
+                return None
+            m.update(patch)
+            self._flush()
+            return m
 
     async def list_clients(self, manager_id=None):
         cs = self._db["clients"]
@@ -843,6 +878,8 @@ class MongoStore(BaseStore):
             [("client_id", 1), ("fingerprint", 1)], unique=True
         )
         await self.db.clients.create_index("client_code")
+        await self.db.members.create_index("email")
+        await self.db.members.create_index("google_sub")
         await self.db.uploads.create_index([("client_id", 1), ("version", -1)])
         await self.db.watchlists.create_index(
             [("owner_type", 1), ("owner_id", 1)], unique=True
@@ -902,6 +939,28 @@ class MongoStore(BaseStore):
         await self.db.watchlists.delete_many({"owner_type": "MANAGER", "owner_id": mid})
         await self.db.boards.delete_many({"owner_type": "MANAGER", "owner_id": mid})
         return res.deleted_count > 0
+
+    async def list_members(self):
+        return [self._clean(d) async for d in self.db.members.find()]
+
+    async def get_member(self, mid):
+        return self._clean(await self.db.members.find_one({"id": mid}))
+
+    async def find_member(self, google_sub, email):
+        email = (email or "").strip().lower()
+        doc = await self.db.members.find_one({"google_sub": google_sub})
+        if not doc and email:
+            doc = await self.db.members.find_one({"email": email})
+        return self._clean(doc)
+
+    async def create_member(self, doc):
+        doc["id"] = doc.get("id") or _new_id()
+        await self.db.members.insert_one(dict(doc))
+        return self._clean(doc)
+
+    async def update_member(self, mid, patch):
+        await self.db.members.update_one({"id": mid}, {"$set": patch})
+        return await self.get_member(mid)
 
     async def list_clients(self, manager_id=None):
         q = {} if manager_id is None else {"portfolio_manager_id": manager_id}

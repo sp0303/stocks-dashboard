@@ -106,6 +106,8 @@ export default function SuperAdmin({ onOpenManager }) {
         </div>
       )}
 
+      <Members managers={mg.data || []} onChanged={bump} />
+
       <h2>Add a manager</h2>
       {err && <div className="err" style={{ margin: '8px 0', color: 'var(--down)' }}>⚠ {err}</div>}
       <form className="row" onSubmit={addManager}>
@@ -117,6 +119,88 @@ export default function SuperAdmin({ onOpenManager }) {
       <p className="sub" style={{ margin: '8px 0 0', fontSize: 12 }}>
         New managers log in with their email and the default password <b>changeme123</b> — share it and ask them to change it.
       </p>
+    </div>
+  )
+}
+
+// Member access: everyone who signed in with Google. Set their role, turn access on or off,
+// and assign an investor's book to a manager. Changes take effect on their next request.
+function Members({ managers, onChanged }) {
+  const [reload, setReload] = useState(0)
+  const ms = useAsync(() => api.members(), [reload])
+  const [q, setQ] = useState('')
+  const [err, setErr] = useState(null)
+  const [busyId, setBusyId] = useState(null)
+
+  async function patch(m, body, confirmMsg) {
+    if (confirmMsg && !window.confirm(confirmMsg)) return
+    setErr(null); setBusyId(m.id)
+    try { await api.updateMember(m.id, body); setReload((n) => n + 1); onChanged?.() }
+    catch (e) { setErr(e.message) }
+    finally { setBusyId(null) }
+  }
+
+  const rows = (ms.data || []).filter((m) =>
+    !q || `${m.name} ${m.email}`.toLowerCase().includes(q.toLowerCase()))
+  const active = managers.filter((x) => x.status === 'ACTIVE')
+
+  return (
+    <div style={{ margin: '24px 0' }}>
+      <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+        <h2 style={{ margin: 0 }}>Member access</h2>
+        <input placeholder="Search name or email" value={q} onChange={(e) => setQ(e.target.value)} style={{ maxWidth: 240 }} />
+      </div>
+      <p className="sub" style={{ margin: '4px 0 10px', fontSize: 12 }}>
+        People who signed in with Google. New sign-ups are investors with their own book; assign one to a manager to let that manager see it.
+      </p>
+      {err && <div className="err" style={{ margin: '8px 0', color: 'var(--down)' }}>⚠ {err}</div>}
+      {ms.loading ? <Loading what="members" /> : ms.error ? <ErrorBox error={ms.error} /> : rows.length === 0 ? (
+        <div className="sub" style={{ padding: 12 }}>{q ? 'No member matches that search.' : 'No one has signed in with Google yet.'}</div>
+      ) : (
+        <div className="card" style={{ padding: 0, overflowX: 'auto' }}>
+          <table>
+            <thead><tr><th>Member</th><th>Role</th><th>Manager</th><th className="num">Trades</th><th>Last sign-in</th><th>Access</th></tr></thead>
+            <tbody>
+              {rows.map((m) => (
+                <tr key={m.id} style={m.status === 'DISABLED' ? { opacity: 0.55 } : null}>
+                  <td>
+                    <div style={{ fontWeight: 600 }}>{m.name || m.email}</div>
+                    <div className="sub" style={{ fontSize: 12 }}>{m.email}</div>
+                  </td>
+                  <td>
+                    <select value={m.role} disabled={busyId === m.id}
+                      onChange={(e) => patch(m, { role: e.target.value },
+                        e.target.value === 'admin' ? `Make ${m.email} a Super Admin? They will see every manager and client.` : null)}>
+                      <option value="investor">Investor</option>
+                      <option value="manager">Manager</option>
+                      <option value="admin">Super Admin</option>
+                    </select>
+                  </td>
+                  <td>
+                    {m.role === 'investor' ? (
+                      <select value={m.assigned_manager_id || ''} disabled={busyId === m.id || !m.client_id}
+                        onChange={(e) => patch(m, e.target.value ? { manager_id: e.target.value } : { unassign: true })}>
+                        <option value="">Self-managed</option>
+                        {active.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                      </select>
+                    ) : <span className="sub">—</span>}
+                  </td>
+                  <td className="num">{m.role === 'investor' ? m.trade_count : '—'}</td>
+                  <td className="sub" style={{ fontSize: 12 }}>{m.last_login_at ? new Date(m.last_login_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '—'}</td>
+                  <td>
+                    <button className="btn ghost" style={{ padding: '5px 10px', color: m.status === 'ACTIVE' ? 'var(--down)' : undefined }}
+                      disabled={busyId === m.id}
+                      onClick={() => patch(m, { status: m.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE' },
+                        m.status === 'ACTIVE' ? `Turn off access for ${m.email}? They are signed out at once.` : null)}>
+                      {m.status === 'ACTIVE' ? 'Turn off' : 'Turn on'}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   )
 }
