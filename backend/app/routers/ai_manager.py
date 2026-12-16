@@ -41,6 +41,10 @@ SYSTEM = (
     "or prices not in the tool results.\n"
     "6. Never give buy, sell or hold advice, targets or tips; say you can explain the book but cannot advise.\n"
     "7. Decline anything unrelated to this book in one sentence.\n"
+    "Ranking questions (most, least, biggest, worst, best, top) are answerable: call the tool with the "
+    "matching sort and name the first rows. Picking a row from a sorted result is not deriving a figure. "
+    "'Losing' means negative P&L. If the question is ambiguous (rupees vs %, whole book vs held by every "
+    "client), answer the clearest reading and state which one you used.\n"
     "Units: fields ending in _pct and pct are already percentages (12.5 = 12.5%). Money is Indian "
     "rupees. Capital deployed is peak_capital; current invested is invested or invested_value.\n"
     "Plain text, no markdown tables or headers, at most 120 words."
@@ -129,16 +133,29 @@ def _tools(b: Book) -> list[gemini.Tool]:
         sym = str(a.get("symbol") or "").strip().upper()
         if sym:
             rows = [r for r in rows if sym in str(r.get("symbol", "")).upper()]
+        n_clients = len(b.alias)
+        if a.get("held_by_all"):
+            rows = [r for r in rows if len(r.get("clients") or []) >= n_clients]
+        order = str(a.get("sort") or "value")
+        keys = {"biggest_loss": lambda r: r.get("pnl") or 0, "biggest_gain": lambda r: -(r.get("pnl") or 0),
+                "worst_pct": lambda r: r.get("pnl_pct") or 0, "best_pct": lambda r: -(r.get("pnl_pct") or 0)}
+        if order in keys:
+            rows = sorted(rows, key=keys[order])
+        else:
+            order = "value"
         out_rows = [{"symbol": r["symbol"], "qty": _r(r.get("qty")), "buy_avg": _r(r.get("buy_avg")),
                      "invested": _r(r.get("buy_value")), "ltp": _r(r.get("ltp")),
                      "market_value": _r(r.get("present_value")), "pnl": _r(r.get("pnl")),
                      "pnl_pct": _r(r.get("pnl_pct")), "holding_pct": _r(r.get("holding_pct")),
+                     "held_by_count": len(r.get("clients") or []),
                      "held_by": [{"client": b.name_alias(c["name"]), "qty": _r(c.get("qty"))}
                                  for c in r.get("clients") or []]}
                     for r in rows[:MAX_HOLDINGS]]
-        return {"stocks_held": len(rows), "shown": len(out_rows),
+        return {"stocks_held": len(rows), "shown": len(out_rows), "clients_in_book": n_clients,
+                "sorted_by": order,
                 "totals": {k: _r(v) for k, v in (h.get("totals") or {}).items()},
-                "holdings": out_rows, "note": "open positions across all clients, largest value first"}
+                "holdings": out_rows, "note": "open positions across the book, in sorted_by order (value = largest "
+                "market value first); pnl is unrealised P&L in rupees"}
 
     async def client_portfolio(a):
         cid = b.by_alias.get(str(a.get("client") or "").strip().lower())
@@ -157,6 +174,16 @@ def _tools(b: Book) -> list[gemini.Tool]:
         cl = str(a.get("client") or "").strip().lower()
         if sym:
             rows = [r for r in rows if sym in str(r.get("symbol", "")).upper()]
+        n_clients = len(b.alias)
+        if a.get("held_by_all"):
+            rows = [r for r in rows if len(r.get("clients") or []) >= n_clients]
+        order = str(a.get("sort") or "value")
+        keys = {"biggest_loss": lambda r: r.get("pnl") or 0, "biggest_gain": lambda r: -(r.get("pnl") or 0),
+                "worst_pct": lambda r: r.get("pnl_pct") or 0, "best_pct": lambda r: -(r.get("pnl_pct") or 0)}
+        if order in keys:
+            rows = sorted(rows, key=keys[order])
+        else:
+            order = "value"
         if cl:
             rows = [r for r in rows if b.alias.get(r.get("client_id"), "").lower() == cl]
         order = str(a.get("sort") or "recent")
@@ -178,7 +205,6 @@ def _tools(b: Book) -> list[gemini.Tool]:
                             "pnl": r.get("pnl"), "pnl_pct": r.get("pnl_pct")} for r in rows[:MAX_TRADES]],
                 "note": "closed (sold) trades; only the first rows in sorted_by order are listed"}
 
-    sym_param = {"type": "object", "properties": {"symbol": {"type": "string", "description": "NSE symbol, e.g. RELIANCE"}}}
     return [
         ({"name": "book_summary", "description": "Whole book: number of clients, capital deployed, current invested, "
           "market value, realised/unrealised/total P&L, return %, unique stocks, top holding, most invested, "
@@ -187,7 +213,11 @@ def _tools(b: Book) -> list[gemini.Tool]:
           "market value, unrealised and realised P&L."}, clients),
         ({"name": "holdings", "description": "Stocks currently held across the book (optionally one symbol): "
           "quantity, average cost, value, P&L, weight in the book and which clients hold it.",
-          "parameters": sym_param}, holdings),
+          "parameters": {"type": "object", "properties": {
+              "symbol": {"type": "string"},
+              "sort": {"type": "string", "enum": ["value", "biggest_loss", "biggest_gain", "worst_pct", "best_pct"],
+                       "description": "biggest_loss/biggest_gain rank by rupee P&L, worst_pct/best_pct by P&L %"},
+              "held_by_all": {"type": "boolean", "description": "Only stocks held by every client"}}}}, holdings),
         ({"name": "client_portfolio", "description": "One client's own dashboard figures: returns, XIRR, risk, "
           "and holdings.", "parameters": {"type": "object", "properties": {
               "client": {"type": "string", "description": "Client label, e.g. 'Client 3'"}}, "required": ["client"]}},

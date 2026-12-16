@@ -1,6 +1,7 @@
 """Manager-level Katha AI: same figures as the manager endpoints, no client names sent to
 Gemini, manager scope enforced, and a hard daily token budget per book."""
 from __future__ import annotations
+import json
 
 import os
 import sys
@@ -153,3 +154,30 @@ def test_closed_trades_sort_finds_old_big_loss(env, monkeypatch):
     assert _ask(c, ah, mid, "biggest losses?").status_code == 200
     res = seen[-1]["contents"][2]["parts"][0]["functionResponse"]["response"]["result"]
     assert res["trades"][0]["symbol"] == "OLDLOSS" and (res["count"], res["losers"], res["winners"]) == (61, 1, 60)
+
+
+def test_holdings_sort_and_held_by_all(env, monkeypatch):
+    c, ah, mid, _ = env
+
+    async def fake_h(m, *_):
+        mk = lambda s, pnl, pct, names: {"symbol": s, "pnl": pnl, "pnl_pct": pct, "present_value": 100,
+                                         "clients": [{"name": n, "qty": 1} for n in names]}
+        return {"data": {"holdings": [mk("BIG", 10, 1, ["Ravi Kumar", "Sita Rao"]),
+                                      mk("LOSER", -500, -5, ["Ravi Kumar"]),
+                                      mk("PCTLOSER", -50, -40, ["Ravi Kumar", "Sita Rao"])], "totals": {}}}
+
+    monkeypatch.setattr(C, "manager_holdings", fake_h)
+    for args, first, n in (({"sort": "biggest_loss"}, "LOSER", 3), ({"sort": "worst_pct"}, "PCTLOSER", 3),
+                           ({"sort": "biggest_loss", "held_by_all": True}, "PCTLOSER", 2)):
+        seen = []
+
+        async def fake_post(payload, args=args):
+            seen.append(payload)
+            part = ({"functionCall": {"name": "holdings", "args": args}} if len(seen) == 1 else {"text": "ok"})
+            return {"candidates": [{"content": {"parts": [part]}}], "usageMetadata": {"totalTokenCount": 1}}
+
+        monkeypatch.setattr(gemini, "_post", fake_post)
+        assert _ask(c, ah, mid, "q").status_code == 200
+        res = seen[-1]["contents"][2]["parts"][0]["functionResponse"]["response"]["result"]
+        assert res["holdings"][0]["symbol"] == first and res["stocks_held"] == n and res["clients_in_book"] == 2
+        assert "Ravi" not in json.dumps(res)
