@@ -598,3 +598,22 @@ input[type="file"]{max-width:100%}
 .ca-table th.r,.ca-table td.r{text-align:right}
 .ca-progress{height:7px;border-radius:999px;background:var(--surface-2);overflow:hidden;border:1px solid var(--line)}
 .ca-progress-bar{height:100%;background:var(--accent);transition:width .4s ease}
+
+/* Ask Katha: "thinking" status while an answer loads */
+.katha-thinking { display: flex; align-items: center; gap: 10px; }
+.katha-orb {
+  width: 14px; height: 14px; border-radius: 50%; flex: none;
+  background: conic-gradient(from 0deg, var(--accent), var(--accent-wash), var(--accent-ink), var(--accent));
+  animation: katha-spin 1.4s linear infinite, katha-pulse 1.4s ease-in-out infinite;
+}
+.katha-shimmer {
+  background: linear-gradient(90deg, var(--muted) 0%, var(--muted) 35%, var(--ink, var(--text)) 50%, var(--muted) 65%, var(--muted) 100%);
+  background-size: 250% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: katha-sweep 1.8s linear infinite, katha-fade .35s ease-out;
+}
+@keyframes katha-spin { to { transform: rotate(360deg); } }
+@keyframes katha-pulse { 50% { transform: rotate(180deg) scale(.75); opacity: .7; } }
+@keyframes katha-sweep { from { background-position: 100% 0; } to { background-position: -150% 0; } }
+@keyframes katha-fade { from { opacity: 0; transform: translateY(3px); } }
+@media (prefers-reduced-motion: reduce) { .katha-orb, .katha-shimmer { animation: none; color: var(--muted); } }

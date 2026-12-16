@@ -9,6 +9,24 @@ const TOOL_LABEL = {
   book_summary: 'Book summary', clients: 'Clients', client_portfolio: 'Client portfolio', closed_trades: 'Closed trades',
 }
 const SUGGEST = ['How am I doing vs Nifty 50?', 'What drove my returns?', 'Where is my biggest risk?', 'Which month was my worst?']
+// Rotating status lines while an answer is on its way.
+const THINKING = ['Analysing your katha', 'Reading the numbers', 'Checking every holding', 'Connecting the dots', 'Writing your answer']
+const THINKING_MANAGER = ['Analysing your book', 'Going through each client', 'Weighing the holdings', 'Connecting the dots', 'Writing your answer']
+
+function Thinking({ lines }) {
+  const [i, setI] = useState(0)
+  useEffect(() => {
+    const t = setInterval(() => setI((n) => Math.min(n + 1, lines.length - 1)), 1800)
+    return () => clearInterval(t)
+  }, [lines])
+  return (
+    <div className="katha-thinking" aria-live="polite">
+      <span className="katha-orb" />
+      <span key={i} className="katha-shimmer">{lines[i]}…</span>
+    </div>
+  )
+}
+
 const SUGGEST_MANAGER = ['How many clients do I have?', 'Which stocks are in the book?', 'Who holds the top holding?', 'Which client has the most unrealised P&L?']
 
 // Pass clientId for one portfolio, or managerId for the manager's whole book.
@@ -70,7 +88,7 @@ export default function AskKatha({ clientId, managerId }) {
                 )}
               </div>
             ))}
-            {busy && <div style={{ ...S.bot, color: 'var(--muted)' }}>Looking at your numbers…</div>}
+            {busy && <div style={S.bot}><Thinking lines={book ? THINKING_MANAGER : THINKING} /></div>}
             {err && <div style={{ color: 'var(--down)', fontSize: 13 }}>⚠ {err}</div>}
             <div ref={end} />
           </div>
