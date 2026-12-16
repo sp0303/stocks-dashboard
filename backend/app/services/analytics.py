@@ -983,6 +983,9 @@ def manager_metrics(clients: list[dict]) -> dict:
             "market_value": round(cmv, 2),
             "unrealized_pnl": round(cmv - cinv, 2),
             "realized_pnl": round(realized, 2),
+            "total_pnl": round(realized + cmv - cinv, 2),
+            # Same definition as the client dashboard: total P&L on capital deployed.
+            "return_pct": round((realized + cmv - cinv) / peak * 100, 2) if peak else 0.0,
         })
     by_client.sort(key=lambda x: x["market_value"], reverse=True)
     total_unrealized = total_market - total_invested

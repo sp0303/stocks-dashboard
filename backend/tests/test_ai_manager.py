@@ -94,7 +94,7 @@ def test_figures_match_endpoints_and_names_never_sent(env, monkeypatch):
     row = hold["holdings"][0]
     assert (row["qty"], row["market_value"], row["holding_pct"]) == (30.0, 120000.0, 70.08)
     assert row["held_by"] == [{"client": "Client 1", "qty": 20.0}, {"client": "Client 2", "qty": 10.0}]
-    assert seen[0]["generationConfig"]["maxOutputTokens"] == 800
+    assert seen[0]["generationConfig"]["maxOutputTokens"] == 2048
     assert "ONLY from the tool results" in seen[0]["systemInstruction"]["parts"][0]["text"]
 
 
@@ -181,3 +181,20 @@ def test_holdings_sort_and_held_by_all(env, monkeypatch):
         res = seen[-1]["contents"][2]["parts"][0]["functionResponse"]["response"]["result"]
         assert res["holdings"][0]["symbol"] == first and res["stocks_held"] == n and res["clients_in_book"] == 2
         assert "Ravi" not in json.dumps(res)
+
+
+def test_first_and_last_names_are_aliased(env, monkeypatch):
+    c, ah, mid, _ = env
+    seen = []
+
+    async def fake_post(payload):
+        seen.append(payload)
+        return {"candidates": [{"content": {"parts": [{"text": "Client 2 is fine"}]}}],
+                "usageMetadata": {"totalTokenCount": 1}}
+
+    monkeypatch.setattr(gemini, "_post", fake_post)
+    r = _ask(c, ah, mid, "compare ravi's book with Sita and RAO")
+    sent = json.dumps(seen[0]["contents"])
+    for name in ("Ravi", "ravi", "Sita", "RAO", "Kumar"):
+        assert name not in sent
+    assert "Client 1's" in sent and r.json()["data"]["text"] == "Sita Rao is fine"

@@ -47,7 +47,9 @@ SYSTEM = (
     "client), answer the clearest reading and state which one you used.\n"
     "Units: fields ending in _pct and pct are already percentages (12.5 = 12.5%). Money is Indian "
     "rupees. Capital deployed is peak_capital; current invested is invested or invested_value.\n"
-    "Plain text, no markdown tables or headers, at most 120 words."
+    "If a tool result says a figure is not shown (for example XIRR under a year), say so and why, "
+    "instead of rule 4's sentence.\n"
+    "Plain text, no markdown tables or headers. At most 120 words, or a short list of up to 15 items."
 )
 
 
@@ -64,6 +66,14 @@ class Book:
             for label in (c.get("name"), c.get("client_code")):
                 if label and len(label.strip()) >= 3:
                     by_label[label.strip()] = self.alias[c["id"]]
+        # Single first or last names ("Bharat", "Nair") when exactly one client has them.
+        owners: dict[str, set] = {}
+        for c in clients:
+            for w in re.findall(r"[^\W\d_]{3,}", c.get("name") or ""):
+                owners.setdefault(w.lower(), set()).add(c["id"])
+        for w, ids in owners.items():
+            if len(ids) == 1 and w not in {k.lower() for k in by_label}:
+                by_label[w] = self.alias[next(iter(ids))]
         # Longest first so "Ravi Kumar" is replaced before "Ravi".
         self._labels = sorted(by_label.items(), key=lambda kv: -len(kv[0]))
         self._cache: dict[str, object] = {}
@@ -123,9 +133,17 @@ def _tools(b: Book) -> list[gemini.Tool]:
         rows = [{"client": b.alias.get(r["id"], "unknown client"), "status": r.get("status"),
                  "trades": r.get("trade_count"), "peak_capital": _r(r.get("peak_capital")),
                  "invested": _r(r.get("invested")), "market_value": _r(r.get("market_value")),
-                 "unrealized_pnl": _r(r.get("unrealized_pnl")), "realized_pnl": _r(r.get("realized_pnl"))}
+                 "unrealized_pnl": _r(r.get("unrealized_pnl")), "realized_pnl": _r(r.get("realized_pnl")),
+                 "total_pnl": _r(r.get("total_pnl")), "return_pct": _r(r.get("return_pct"))}
                 for r in m.get("by_client") or []]
-        return {"count": len(rows), "clients": rows, "note": "sorted by market value, largest first"}
+        order = str(a.get("sort") or "market_value")
+        if order not in {"market_value", "return_pct", "total_pnl", "unrealized_pnl", "realized_pnl",
+                         "trades", "peak_capital", "invested"}:
+            order = "market_value"
+        rows.sort(key=lambda r: -(r.get(order) or 0))
+        return {"count": len(rows), "active": sum(1 for r in rows if r["status"] == "ACTIVE"),
+                "clients": rows, "sorted_by": order + " (largest first)",
+                "note": "return_pct is total P&L on capital deployed (peak_capital), same as each client's dashboard"}
 
     async def holdings(a):
         h = await b.holdings()
@@ -196,6 +214,8 @@ def _tools(b: Book) -> list[gemini.Tool]:
             rows = sorted(rows, key=lambda r: r.get("sell_date") or "", reverse=True)
         return {"count": len(rows), "total_pnl": round(sum(r.get("pnl") or 0 for r in rows), 2),
                 "winners": sum(1 for r in rows if (r.get("pnl") or 0) > 0),
+                "win_rate_pct": round(sum(1 for r in rows if (r.get("pnl") or 0) > 0) / len(rows) * 100, 2)
+                if rows else None,
                 "losers": sum(1 for r in rows if (r.get("pnl") or 0) < 0), "sorted_by": order,
                 "shown": min(len(rows), MAX_TRADES),
                 "trades": [{"client": b.alias.get(r.get("client_id"), "unknown client"),
@@ -210,7 +230,10 @@ def _tools(b: Book) -> list[gemini.Tool]:
           "market value, realised/unrealised/total P&L, return %, unique stocks, top holding, most invested, "
           "most traded, best and worst performing stock."}, book_summary),
         ({"name": "clients", "description": "Every client with status, trade count, capital deployed, invested, "
-          "market value, unrealised and realised P&L."}, clients),
+          "market value, unrealised, realised and total P&L, return %.", "parameters": {"type": "object", "properties": {
+              "sort": {"type": "string", "enum": ["market_value", "return_pct", "total_pnl", "unrealized_pnl",
+                                                  "realized_pnl", "trades", "peak_capital", "invested"],
+                       "description": "Rank clients by this field, largest first"}}}}, clients),
         ({"name": "holdings", "description": "Stocks currently held across the book (optionally one symbol): "
           "quantity, average cost, value, P&L, weight in the book and which clients hold it.",
           "parameters": {"type": "object", "properties": {

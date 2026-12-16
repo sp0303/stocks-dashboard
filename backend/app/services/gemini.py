@@ -109,7 +109,7 @@ async def chat(history: list[dict], tools: list[Tool], system: str = CHAT_SYSTEM
             "systemInstruction": {"parts": [{"text": system}]},
             "contents": contents,
             "tools": [{"functionDeclarations": decls}],
-            "generationConfig": _gen(800, 0.3),
+            "generationConfig": _gen(2048, 0.3),
         })
         tokens += _tokens(resp)
         parts = _parts(resp)
