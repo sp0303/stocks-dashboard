@@ -1,0 +1,240 @@
+"""Katha AI for a manager's whole book.
+
+  POST /api/managers/{manager_id}/ai/chat   {messages:[{role,text}]} -> {text, looked_up, usage}
+
+Every tool calls the same endpoint function the manager pages call, so an answer's figures are
+the figures on screen (R5). Client names and codes never go to Gemini: clients are relabelled
+"Client N" for the request (names in the question are swapped in, the labels in the answer are
+swapped back). The day's token budget per book is enforced by ai_quota.
+"""
+from __future__ import annotations
+
+import json
+import re
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+
+from app.routers import ai as client_ai
+from app.routers import clients as C
+from app.services import ai_quota, gemini
+from app.services.auth import require_manager_scope
+from app.store import get_store
+
+router = APIRouter(prefix="/api/managers/{manager_id}/ai", tags=["ai"],
+                   dependencies=[Depends(require_manager_scope)])
+
+MAX_HOLDINGS = 60
+MAX_TRADES = 40
+
+SYSTEM = (
+    "You are Katha AI inside a portfolio manager's dashboard. You answer ONLY questions about this "
+    "manager's own book of clients, and ONLY from the tool results. Strict rules:\n"
+    "1. Call a tool before stating any figure, count, stock or client. Never answer from memory.\n"
+    "2. Every number you state must appear in a tool result. You may round it or write it in ₹ "
+    "lakh/crore, but never add, average, estimate or derive a new figure. If the figure asked for is "
+    "not in the tool results, say it is not available here.\n"
+    "3. Clients are labelled 'Client 1', 'Client 2' and so on. Always refer to a client by that exact "
+    "label, never by any other name.\n"
+    "4. If the tools do not contain the answer, reply exactly: I don't have that in your portfolio data.\n"
+    "5. Never use outside knowledge: no company news, fundamentals, sector or market views, forecasts, "
+    "or prices not in the tool results.\n"
+    "6. Never give buy, sell or hold advice, targets or tips; say you can explain the book but cannot advise.\n"
+    "7. Decline anything unrelated to this book in one sentence.\n"
+    "Units: fields ending in _pct and pct are already percentages (12.5 = 12.5%). Money is Indian "
+    "rupees. Capital deployed is peak_capital; current invested is invested or invested_value.\n"
+    "Plain text, no markdown tables or headers, at most 120 words."
+)
+
+
+class Book:
+    """One request's view of the manager's book: aliases plus memoised endpoint results."""
+
+    def __init__(self, manager_id: str, clients: list[dict]):
+        self.mid = manager_id
+        self.alias = {c["id"]: f"Client {i + 1}" for i, c in enumerate(clients)}
+        self.name = {c["id"]: c.get("name") or self.alias[c["id"]] for c in clients}
+        self.by_alias = {a.lower(): cid for cid, a in self.alias.items()}
+        by_label: dict[str, str] = {}
+        for c in clients:
+            for label in (c.get("name"), c.get("client_code")):
+                if label and len(label.strip()) >= 3:
+                    by_label[label.strip()] = self.alias[c["id"]]
+        # Longest first so "Ravi Kumar" is replaced before "Ravi".
+        self._labels = sorted(by_label.items(), key=lambda kv: -len(kv[0]))
+        self._cache: dict[str, object] = {}
+
+    def hide(self, text: str) -> str:
+        for label, alias in self._labels:
+            text = re.sub(rf"(?<!\w){re.escape(label)}(?!\w)", alias, text, flags=re.IGNORECASE)
+        return text
+
+    def show(self, text: str) -> str:
+        def sub(m):
+            cid = self.by_alias.get(m.group(0).lower())
+            return self.name.get(cid, m.group(0)) if cid else m.group(0)
+        return re.sub(r"\bClient \d+\b", sub, text)
+
+    def name_alias(self, name: str) -> str:
+        for cid, n in self.name.items():
+            if n == name:
+                return self.alias[cid]
+        return "unknown client"
+
+    async def _get(self, key, make):
+        if key not in self._cache:
+            self._cache[key] = await make()
+        return self._cache[key]
+
+    async def metrics(self) -> dict:
+        return await self._get("metrics", lambda: _data(C.manager_metrics(self.mid, None)))
+
+    async def holdings(self) -> dict:
+        return await self._get("holdings", lambda: _data(C.manager_holdings(self.mid, None, None)))
+
+    async def trade_log(self) -> list:
+        return await self._get("trades", lambda: _data(C.manager_trade_log(self.mid, None)))
+
+
+async def _data(coro):
+    return (await coro)["data"]
+
+
+def _r(x):
+    return round(x, 2) if isinstance(x, float) else x
+
+
+def _tools(b: Book) -> list[gemini.Tool]:
+    async def book_summary(a):
+        m = await b.metrics()
+        t = {k: _r(v) for k, v in (m.get("totals") or {}).items()}
+        out = {"totals": t}
+        for k in ("most_invested_stock", "favourite_stock", "top_holding", "best_performer", "worst_performer"):
+            out[k] = m.get(k)
+        out["note"] = "totals.clients is the number of clients; return_pct is a percentage on capital deployed"
+        return out
+
+    async def clients(a):
+        m = await b.metrics()
+        rows = [{"client": b.alias.get(r["id"], "unknown client"), "status": r.get("status"),
+                 "trades": r.get("trade_count"), "peak_capital": _r(r.get("peak_capital")),
+                 "invested": _r(r.get("invested")), "market_value": _r(r.get("market_value")),
+                 "unrealized_pnl": _r(r.get("unrealized_pnl")), "realized_pnl": _r(r.get("realized_pnl"))}
+                for r in m.get("by_client") or []]
+        return {"count": len(rows), "clients": rows, "note": "sorted by market value, largest first"}
+
+    async def holdings(a):
+        h = await b.holdings()
+        rows = h.get("holdings") or []
+        sym = str(a.get("symbol") or "").strip().upper()
+        if sym:
+            rows = [r for r in rows if sym in str(r.get("symbol", "")).upper()]
+        out_rows = [{"symbol": r["symbol"], "qty": _r(r.get("qty")), "buy_avg": _r(r.get("buy_avg")),
+                     "invested": _r(r.get("buy_value")), "ltp": _r(r.get("ltp")),
+                     "market_value": _r(r.get("present_value")), "pnl": _r(r.get("pnl")),
+                     "pnl_pct": _r(r.get("pnl_pct")), "holding_pct": _r(r.get("holding_pct")),
+                     "held_by": [{"client": b.name_alias(c["name"]), "qty": _r(c.get("qty"))}
+                                 for c in r.get("clients") or []]}
+                    for r in rows[:MAX_HOLDINGS]]
+        return {"stocks_held": len(rows), "shown": len(out_rows),
+                "totals": {k: _r(v) for k, v in (h.get("totals") or {}).items()},
+                "holdings": out_rows, "note": "open positions across all clients, largest value first"}
+
+    async def client_portfolio(a):
+        cid = b.by_alias.get(str(a.get("client") or "").strip().lower())
+        if not cid:
+            return {"error": "unknown client label; use the labels from the clients tool"}
+        try:
+            out = {"client": b.alias[cid], "overview": await client_ai._overview(cid),
+                   "holdings": await client_ai._holdings(cid)}
+            return json.loads(b.hide(json.dumps(out, default=str, ensure_ascii=False)))  # no names in nested fields
+        except HTTPException:
+            return {"client": b.alias[cid], "error": "this client has no trades uploaded"}
+
+    async def closed_trades(a):
+        rows = await b.trade_log()
+        sym = str(a.get("symbol") or "").strip().upper()
+        cl = str(a.get("client") or "").strip().lower()
+        if sym:
+            rows = [r for r in rows if sym in str(r.get("symbol", "")).upper()]
+        if cl:
+            rows = [r for r in rows if b.alias.get(r.get("client_id"), "").lower() == cl]
+        order = str(a.get("sort") or "recent")
+        if order == "biggest_loss":
+            rows = sorted(rows, key=lambda r: r.get("pnl") or 0)
+        elif order == "biggest_profit":
+            rows = sorted(rows, key=lambda r: -(r.get("pnl") or 0))
+        else:
+            order = "recent"
+            rows = sorted(rows, key=lambda r: r.get("sell_date") or "", reverse=True)
+        return {"count": len(rows), "total_pnl": round(sum(r.get("pnl") or 0 for r in rows), 2),
+                "winners": sum(1 for r in rows if (r.get("pnl") or 0) > 0),
+                "losers": sum(1 for r in rows if (r.get("pnl") or 0) < 0), "sorted_by": order,
+                "shown": min(len(rows), MAX_TRADES),
+                "trades": [{"client": b.alias.get(r.get("client_id"), "unknown client"),
+                            "symbol": r.get("symbol"), "quantity": r.get("quantity"),
+                            "buy_price": r.get("buy_price"), "sell_price": r.get("sell_price"),
+                            "days_held": r.get("days"), "sell_date": r.get("sell_date"),
+                            "pnl": r.get("pnl"), "pnl_pct": r.get("pnl_pct")} for r in rows[:MAX_TRADES]],
+                "note": "closed (sold) trades; only the first rows in sorted_by order are listed"}
+
+    sym_param = {"type": "object", "properties": {"symbol": {"type": "string", "description": "NSE symbol, e.g. RELIANCE"}}}
+    return [
+        ({"name": "book_summary", "description": "Whole book: number of clients, capital deployed, current invested, "
+          "market value, realised/unrealised/total P&L, return %, unique stocks, top holding, most invested, "
+          "most traded, best and worst performing stock."}, book_summary),
+        ({"name": "clients", "description": "Every client with status, trade count, capital deployed, invested, "
+          "market value, unrealised and realised P&L."}, clients),
+        ({"name": "holdings", "description": "Stocks currently held across the book (optionally one symbol): "
+          "quantity, average cost, value, P&L, weight in the book and which clients hold it.",
+          "parameters": sym_param}, holdings),
+        ({"name": "client_portfolio", "description": "One client's own dashboard figures: returns, XIRR, risk, "
+          "and holdings.", "parameters": {"type": "object", "properties": {
+              "client": {"type": "string", "description": "Client label, e.g. 'Client 3'"}}, "required": ["client"]}},
+         client_portfolio),
+        ({"name": "closed_trades", "description": "Closed (sold) trades across the book, optionally for one symbol "
+          "and/or one client: count, winners, losers, total P&L, and per trade buy and sell price, days held, P&L.",
+          "parameters": {"type": "object", "properties": {
+              "symbol": {"type": "string"}, "client": {"type": "string", "description": "Client label"},
+              "sort": {"type": "string", "enum": ["recent", "biggest_loss", "biggest_profit"],
+                       "description": "Use biggest_loss / biggest_profit for largest losing / winning trades"}}}},
+         closed_trades),
+    ]
+
+
+class Msg(BaseModel):
+    role: str
+    text: str
+
+
+class ChatBody(BaseModel):
+    messages: list[Msg]
+
+
+@router.get("/usage")
+async def usage(manager_id: str):
+    return {"data": {"used": await ai_quota.used("manager", manager_id),
+                     "limit": ai_quota.limit("manager")}}
+
+
+@router.post("/chat")
+async def chat(manager_id: str, body: ChatBody):
+    if not gemini.enabled():
+        raise HTTPException(503, "Katha AI is not configured")
+    msgs = [m.model_dump() for m in body.messages if m.role in ("user", "assistant") and m.text.strip()]
+    if not msgs or msgs[-1]["role"] != "user":
+        raise HTTPException(400, "the last message must be a question")
+    store = get_store()
+    if not await store.get_manager(manager_id):
+        raise HTTPException(404, "manager not found")
+    book = Book(manager_id, await store.list_clients(manager_id))
+    hidden = [{"role": m["role"], "text": book.hide(m["text"])} for m in msgs]
+    async with ai_quota.budget("manager", manager_id) as record:
+        try:
+            out = await gemini.chat(hidden, _tools(book), system=SYSTEM)
+        except RuntimeError as e:
+            if str(e) == "rate_limited":
+                raise HTTPException(429, "Katha AI is busy; try again in a minute")
+            raise HTTPException(502, "Katha AI could not answer right now")
+        use = await record(out.get("tokens") or 0)
+    return {"data": {"text": book.show(out["text"]), "looked_up": out["looked_up"], "usage": use}}

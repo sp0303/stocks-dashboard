@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.routers import (
-    admin, ai, auth, board, broker, clients, corporate_actions, market, orb, portfolio, screener,
+    admin, ai, ai_manager, auth, board, broker, clients, corporate_actions, market, orb, portfolio, screener,
     sectors, watchlists,
 )
 from app.seed import seed_if_empty
@@ -91,6 +91,7 @@ app.include_router(corporate_actions.router)
 app.include_router(orb.router)
 app.include_router(auth.router)
 app.include_router(ai.router)
+app.include_router(ai_manager.router)
 
 
 @app.get("/api/health")

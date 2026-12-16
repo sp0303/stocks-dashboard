@@ -29,8 +29,27 @@ CHAT_SYSTEM = (
     "under a year; say so instead of guessing. Explain what drove results in plain language. "
     "Never give buy, sell or hold advice, price targets or tips; if asked, say you can explain the "
     "portfolio but cannot advise. Plain text, no markdown tables or headers, at most 150 words. "
-    "If the tools have no data, say the user needs to upload a tradebook first."
+    "If the tools have no data, say the user needs to upload a tradebook first. Every number you state "
+    "must appear in a tool result (rounding and ₹ lakh/crore are fine); never add, average or estimate. "
+    "If the tools do not contain the answer, reply exactly: I don't have that in your portfolio data. "
+    "Never use outside knowledge (company news, fundamentals, market views, forecasts) and decline "
+    "questions unrelated to this portfolio in one sentence."
 )
+
+
+def _gen(max_tokens: int, temperature: float) -> dict:
+    """Gemini 3 models are tuned for the default temperature (lower can loop on tool calls), and
+    thinking is kept low: it counts against the daily token budget."""
+    if settings.gemini_model.startswith("gemini-3"):
+        return {"maxOutputTokens": max_tokens, "thinkingConfig": {"thinkingLevel": "low"}}
+    return {"maxOutputTokens": max_tokens, "temperature": temperature}
+
+
+def _tokens(resp: dict) -> int:
+    try:
+        return int((resp.get("usageMetadata") or {}).get("totalTokenCount") or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 def enabled() -> bool:
@@ -65,7 +84,7 @@ async def generate_text(system: str, user: str) -> str | None:
         resp = await _post({
             "systemInstruction": {"parts": [{"text": system}]},
             "contents": [{"role": "user", "parts": [{"text": user}]}],
-            "generationConfig": {"temperature": 0.4, "maxOutputTokens": 600},
+            "generationConfig": _gen(600, 0.4),
         })
     except Exception:  # noqa: BLE001 - callers fall back to deterministic text
         return None
@@ -76,26 +95,28 @@ async def generate_text(system: str, user: str) -> str | None:
 Tool = tuple[dict, Callable[[dict], Awaitable[Any]]]
 
 
-async def chat(history: list[dict], tools: list[Tool]) -> dict:
+async def chat(history: list[dict], tools: list[Tool], system: str = CHAT_SYSTEM) -> dict:
     """history: [{role:'user'|'assistant', text}], ending on a user turn.
-    Returns {text, looked_up:[tool names]}. Raises RuntimeError('rate_limited'|'ai_error')."""
+    Returns {text, looked_up:[tool names], tokens}. Raises RuntimeError('rate_limited'|'ai_error')."""
     contents = [{"role": "model" if h["role"] == "assistant" else "user",
                  "parts": [{"text": str(h["text"])[:2000]}]} for h in history[-12:]]
     decls = [t[0] for t in tools]
     runners = {t[0]["name"]: t[1] for t in tools}
     looked: list[str] = []
+    tokens = 0
     for _ in range(MAX_TOOL_ROUNDS + 1):
         resp = await _post({
-            "systemInstruction": {"parts": [{"text": CHAT_SYSTEM}]},
+            "systemInstruction": {"parts": [{"text": system}]},
             "contents": contents,
             "tools": [{"functionDeclarations": decls}],
-            "generationConfig": {"temperature": 0.3, "maxOutputTokens": 800},
+            "generationConfig": _gen(800, 0.3),
         })
+        tokens += _tokens(resp)
         parts = _parts(resp)
         calls = [p["functionCall"] for p in parts if "functionCall" in p]
         if not calls:
             text = "".join(p.get("text", "") for p in parts).strip()
-            return {"text": text or "I couldn't find an answer to that.", "looked_up": looked}
+            return {"text": text or "I couldn't find an answer to that.", "looked_up": looked, "tokens": tokens}
         contents.append({"role": "model", "parts": parts})
         results = []
         for call in calls:
@@ -109,4 +130,4 @@ async def chat(history: list[dict], tools: list[Tool]) -> dict:
                 looked.append(name)
             results.append({"functionResponse": {"name": name, "response": {"result": json.loads(json.dumps(out, default=str))}}})
         contents.append({"role": "user", "parts": results})
-    return {"text": "That needed too many lookups; try a narrower question.", "looked_up": looked}
+    return {"text": "That needed too many lookups; try a narrower question.", "looked_up": looked, "tokens": tokens}

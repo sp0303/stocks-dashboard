@@ -113,7 +113,10 @@ class Settings(BaseSettings):
 
     # Gemini (Katha AI summaries + chat). Empty key = AI chat off; summaries fall back.
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.1-flash-lite"
+    # Daily Gemini token budget per book (resets at midnight IST); 0 disables the chat.
+    ai_daily_tokens_manager: int = 200_000
+    ai_daily_tokens_client: int = 50_000
 
     # Ollama — local, free narration provider (tried before Cloudflare). Requires
     # `ollama serve` running on the same host with the model already pulled.

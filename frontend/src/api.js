@@ -85,6 +85,7 @@ export const api = {
 
   // ── Katha AI (Gemini; figures only) ──
   aiChat: (clientId, messages) => _postJson(`/api/clients/${clientId}/ai/chat`, { messages }).then((r) => r.data),
+  aiManagerChat: (managerId, messages) => _postJson(`/api/managers/${managerId}/ai/chat`, { messages }).then((r) => r.data),
   aiSummary: (clientId) => req(`/api/clients/${clientId}/ai/summary`).then((r) => r.data),
 
   // ── Super Admin: members (Google sign-ins) ──

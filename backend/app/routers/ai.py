@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
 
 from app.routers import portfolio as P
-from app.services import analytics, gemini
+from app.services import ai_quota, analytics, gemini
 from app.services.auth import require_client_access
 
 router = APIRouter(prefix="/api/clients/{client_id}/ai", tags=["ai"],
@@ -126,13 +126,15 @@ async def chat(client_id: str, body: ChatBody):
     msgs = [m.model_dump() for m in body.messages if m.role in ("user", "assistant") and m.text.strip()]
     if not msgs or msgs[-1]["role"] != "user":
         raise HTTPException(400, "the last message must be a question")
-    try:
-        out = await gemini.chat(msgs, _tools(client_id))
-    except RuntimeError as e:
-        if str(e) == "rate_limited":
-            raise HTTPException(429, "Katha AI is busy; try again in a minute")
-        raise HTTPException(502, "Katha AI could not answer right now")
-    return {"data": out}
+    async with ai_quota.budget("client", client_id) as record:
+        try:
+            out = await gemini.chat(msgs, _tools(client_id))
+        except RuntimeError as e:
+            if str(e) == "rate_limited":
+                raise HTTPException(429, "Katha AI is busy; try again in a minute")
+            raise HTTPException(502, "Katha AI could not answer right now")
+        use = await record(out.pop("tokens", 0) or 0)
+    return {"data": {**out, "usage": use}}
 
 
 SUMMARY_SYSTEM = (

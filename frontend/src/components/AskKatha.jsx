@@ -6,10 +6,14 @@ import { api } from '../api.js'
 const TOOL_LABEL = {
   overview: 'Overview', holdings: 'Holdings', allocation: 'Allocation', monthly_returns: 'Monthly returns',
   trade_quality: 'Trade quality', risk: 'Risk', realised_pnl: 'Realised P&L',
+  book_summary: 'Book summary', clients: 'Clients', client_portfolio: 'Client portfolio', closed_trades: 'Closed trades',
 }
 const SUGGEST = ['How am I doing vs Nifty 50?', 'What drove my returns?', 'Where is my biggest risk?', 'Which month was my worst?']
+const SUGGEST_MANAGER = ['How many clients do I have?', 'Which stocks are in the book?', 'Who holds the top holding?', 'Which client has the most unrealised P&L?']
 
-export default function AskKatha({ clientId }) {
+// Pass clientId for one portfolio, or managerId for the manager's whole book.
+export default function AskKatha({ clientId, managerId }) {
+  const book = !!managerId
   const [open, setOpen] = useState(false)
   const [msgs, setMsgs] = useState([])
   const [text, setText] = useState('')
@@ -18,7 +22,7 @@ export default function AskKatha({ clientId }) {
   const [on, setOn] = useState(false)  // hidden until the server says Gemini is configured
   const end = useRef(null)
   useEffect(() => { api.authConfig().then((c) => setOn(!!c?.ai)).catch(() => setOn(false)) }, [])
-  useEffect(() => { setMsgs([]); setErr(null) }, [clientId])
+  useEffect(() => { setMsgs([]); setErr(null) }, [clientId, managerId])
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }) }, [msgs, busy, open])
 
   async function ask(q) {
@@ -27,7 +31,8 @@ export default function AskKatha({ clientId }) {
     const next = [...msgs, { role: 'user', text: q }]
     setMsgs(next); setText(''); setErr(null); setBusy(true)
     try {
-      const r = await api.aiChat(clientId, next.map(({ role, text: t }) => ({ role, text: t })))
+      const hist = next.map(({ role, text: t }) => ({ role, text: t }))
+      const r = book ? await api.aiManagerChat(managerId, hist) : await api.aiChat(clientId, hist)
       setMsgs([...next, { role: 'assistant', text: r.text, looked_up: r.looked_up || [] }])
     } catch (e) {
       setErr(e.status === 503 ? 'Katha AI is not switched on yet.' : (e.message || 'Something went wrong'))
@@ -44,14 +49,16 @@ export default function AskKatha({ clientId }) {
         <div role="dialog" aria-label="Ask Katha" style={S.panel}>
           <div style={S.head}>
             <b>Katha AI</b>
-            <span style={{ fontSize: 11, color: 'var(--muted)' }}>Explains your portfolio · not investment advice</span>
+            <span style={{ fontSize: 11, color: 'var(--muted)' }}>
+              {book ? 'Answers only from your book' : 'Explains your portfolio'} · not investment advice
+            </span>
           </div>
           <div style={S.body}>
             {msgs.length === 0 && (
               <div>
-                <div style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 10 }}>Ask anything about this portfolio.</div>
+                <div style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 10 }}>{book ? 'Ask about your clients and holdings.' : 'Ask anything about this portfolio.'}</div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                  {SUGGEST.map((q) => <button key={q} onClick={() => ask(q)} style={S.chip}>{q}</button>)}
+                  {(book ? SUGGEST_MANAGER : SUGGEST).map((q) => <button key={q} onClick={() => ask(q)} style={S.chip}>{q}</button>)}
                 </div>
               </div>
             )}
@@ -68,7 +75,7 @@ export default function AskKatha({ clientId }) {
             <div ref={end} />
           </div>
           <form onSubmit={(e) => { e.preventDefault(); ask(text) }} style={S.form}>
-            <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Ask about your portfolio…"
+            <input value={text} onChange={(e) => setText(e.target.value)} placeholder={book ? 'Ask about your book…' : 'Ask about your portfolio…'}
               maxLength={500} style={S.input} autoFocus />
             <button className="btn" disabled={busy || !text.trim()}>Send</button>
           </form>

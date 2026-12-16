@@ -250,6 +250,7 @@ function Dashboard({ auth }) {
                 onOpenClient={(c) => setClient(c)}
               />
             )}
+            {!client && persona === 'manager' && manager && <AskKatha managerId={manager.id} />}
           </Suspense>
         )}
       </div>
