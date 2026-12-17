@@ -23,6 +23,20 @@ The owner wants public sign-up, member management and AI features live now, befo
    * Only figures are sent: never names, client codes or emails.
    * No buy or sell advice.
    * With no key the chat returns 503 and the UI says AI is off.
+6. **Trade notes from chat (17 Dec 2026).** The chat can read the existing `trade_tags.note` and **draft** a dated, labelled line ("Bought/Sold/Note (date): …") for one trade.
+   * A draft is never saved by the model. The UI shows a card, and only the user's **Save** calls `POST /api/clients/{id}/trades/{fp}/note/append`.
+   * The endpoint appends; it never overwrites, and a repeated line is a no-op.
+   * The note goes on the lot the Trade Log shows: the latest buy of the closed round trips, else the latest buy.
+   * No schema change.
+7. **Voice: dictation and "Sarey" live voice (17 Dec 2026).**
+   * **Dictation** uses the browser's own speech recognition (🎙). It fills the box and the user presses Send. **Read aloud** (🔊) uses the browser's speech synthesis. Nothing new is sent to Google beyond what text chat sends.
+   * **Sarey** is a live voice conversation on the Gemini Live API (`gemini_live_model`, default `gemini-live-1`: paid-tier price equal to gemini-4-live — $3/1M audio in, $12/1M audio out — plus a 95% implicit-cache discount). `POST …/ai/live/session` mints a **one-use ephemeral token** whose setup (model, voice, prompt, tools) is locked server-side. The browser streams mic audio straight to Google. Tool calls run through `POST …/ai/live/tool`, using the same tools as text chat (R5). nginx is unchanged.
+   * **Owner decision:** voice speaks **real client names**, so names, figures and the user's audio reach Google during voice sessions. Text chat still sends only "Client N" labels.
+   * The key is on the **paid tier** (owner, 17 Dec 2026), so voice sessions are not used by Google to improve its products.
+   * Voice time is capped at **5 minutes per day per manager book** (owner, 17 Dec 2026), and the same for each client portfolio. Settings `ai_voice_seconds_manager` / `ai_voice_seconds_client` = 300. It resets at midnight IST and is stored as `ai_usage.voice_s` on the manager/client document. It is separate from the text token budget.
+   * Audio goes from the browser to Google, so the server cannot meter it. A session start reserves all remaining seconds. `POST …/ai/live/session/{id}/end` refunds the unused part, measured on the server clock. A session that never reports keeps the full reservation, so the error is always toward the limit. There is one session at a time, and fewer than 10 s left means 429.
+   * The browser shows a countdown and hangs up at the limit. The ephemeral token expires at the allowance plus 30 s.
+   * Notes are still drafts until the user presses Save.
 
 ## Consequences
 

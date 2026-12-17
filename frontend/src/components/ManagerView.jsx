@@ -75,7 +75,7 @@ export default function ManagerView({ managers, manager, setManager, onOpenClien
           {cs.data?.length > 0 && (
             <div style={{ marginTop: 32 }}>
               <h2>Trade log — all accounts</h2>
-              <p className="sub" style={{ margin: '0 0 12px' }}>Every closed trade across your clients — click a Reason cell to add why you bought.</p>
+              <p className="sub" style={{ margin: '0 0 12px' }}>Every closed trade across your clients — click a Notes cell to add why you bought or sold, or ask Katha to add it.</p>
               <ManagerTradeLog managerId={manager.id} reload={reload} />
             </div>
           )}

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
+from pydantic import BaseModel
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from starlette.concurrency import run_in_threadpool
 
@@ -513,6 +514,25 @@ async def set_trade_note(client_id: str, fingerprint: str, body: TradeNoteUpdate
     if not await store.get_client(client_id):
         raise HTTPException(404, "client not found")
     return {"data": await store.set_trade_note(client_id, fingerprint, body.note)}
+
+
+class TradeNoteAppend(BaseModel):
+    line: str
+
+
+@router.post("/{client_id}/trades/{fingerprint}/note/append")
+async def append_trade_note(client_id: str, fingerprint: str, body: TradeNoteAppend):
+    """Add one dated line (from a confirmed Katha AI chat note) under the trade's existing
+    note. Same field and access rule as the journal editor; nothing is overwritten."""
+    from app.services import trade_notes
+    if not await get_store().get_client(client_id):
+        raise HTTPException(404, "client not found")
+    try:
+        return {"data": await trade_notes.append_note(client_id, fingerprint, body.line)}
+    except LookupError:
+        raise HTTPException(404, "trade not found")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @router.get("/{client_id}/playbook")

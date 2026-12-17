@@ -13,7 +13,7 @@ const COLS = [
   { key: 'days', label: 'Days', r: true },
   { key: 'pnl', label: 'PNL', r: true },
   { key: 'pnl_pct', label: 'PNL%', r: true },
-  { key: 'reason', label: 'Reason for buying' },
+  { key: 'reason', label: 'Notes' },
 ]
 const PAGE = 50
 const STRING_KEYS = new Set(['account', 'symbol', 'reason'])
@@ -140,13 +140,17 @@ export default function ManagerTradeLog({ managerId, reload }) {
                   <td style={{ minWidth: 200 }}
                     onClick={() => { if (editing !== idx) { setEditing(idx); setDraft(r.reason || '') } }}>
                     {editing === idx ? (
-                      <input autoFocus className="scr-input" style={{ width: '100%', fontSize: 13 }}
+                      <textarea autoFocus className="scr-input" rows={Math.min(6, (draft.match(/\n/g) || []).length + 2)}
+                        style={{ width: '100%', fontSize: 13, resize: 'vertical', fontFamily: 'inherit' }}
                         value={draft} onChange={(e) => setDraft(e.target.value)}
                         onBlur={() => saveNote(r)}
-                        onKeyDown={(e) => { if (e.key === 'Enter') saveNote(r); if (e.key === 'Escape') setEditing(null) }} />
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); saveNote(r) }
+                          if (e.key === 'Escape') setEditing(null)
+                        }} />
                     ) : (
-                      <span style={{ color: r.reason ? 'var(--ink)' : 'var(--faint)', cursor: 'text' }}>
-                        {r.reason || 'add reason…'}
+                      <span style={{ color: r.reason ? 'var(--ink)' : 'var(--faint)', cursor: 'text', whiteSpace: 'pre-wrap' }}>
+                        {r.reason || 'add note…'}
                       </span>
                     )}
                   </td>

@@ -937,7 +937,7 @@ const PLAYBOOK_DETAIL_COLUMNS = [
   { key: 'days', label: 'Days', r: true },
   { key: 'pnl', label: 'PNL', r: true },
   { key: 'pnl_pct', label: 'PNL %', r: true },
-  { key: 'reason', label: 'Reason for buying' },
+  { key: 'reason', label: 'Notes' },
 ]
 
 // Modal (reuses the drawer overlay pattern) showing every individual closed lot
@@ -976,7 +976,7 @@ function PlaybookStockModal({ client, symbol, onClose }) {
                       <td className="r tnum">{r.days ?? '—'}</td>
                       <td className="r tnum">{r.pnl != null ? <span className={r.pnl >= 0 ? 'up' : 'down'}>{inrFull(r.pnl)}</span> : '—'}</td>
                       <td className="r tnum"><PctPnL value={r.pnl_pct} /></td>
-                      <td>{r.reason || '—'}</td>
+                      <td style={{ whiteSpace: 'pre-wrap' }}>{r.reason || '—'}</td>
                     </tr>
                   ))}
                 </tbody>

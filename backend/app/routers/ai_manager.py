@@ -17,7 +17,7 @@ from pydantic import BaseModel
 
 from app.routers import ai as client_ai
 from app.routers import clients as C
-from app.services import ai_quota, gemini
+from app.services import ai_quota, gemini, trade_notes
 from app.services.auth import require_manager_scope
 from app.store import get_store
 
@@ -49,7 +49,8 @@ SYSTEM = (
     "rupees. Capital deployed is peak_capital; current invested is invested or invested_value.\n"
     "If a tool result says a figure is not shown (for example XIRR under a year), say so and why, "
     "instead of rule 4's sentence.\n"
-    "Plain text, no markdown tables or headers. At most 120 words, or a short list of up to 15 items."
+    "Plain text, no markdown tables or headers. At most 120 words, or a short list of up to 15 items.\n"
+    + gemini.NOTES_RULES
 )
 
 
@@ -77,6 +78,7 @@ class Book:
         # Longest first so "Ravi Kumar" is replaced before "Ravi".
         self._labels = sorted(by_label.items(), key=lambda kv: -len(kv[0]))
         self._cache: dict[str, object] = {}
+        self.proposals: list[dict] = []
 
     def hide(self, text: str) -> str:
         for label, alias in self._labels:
@@ -225,6 +227,53 @@ def _tools(b: Book) -> list[gemini.Tool]:
                             "pnl": r.get("pnl"), "pnl_pct": r.get("pnl_pct")} for r in rows[:MAX_TRADES]],
                 "note": "closed (sold) trades; only the first rows in sorted_by order are listed"}
 
+    async def trade_notes_tool(a):
+        cl = str(a.get("client") or "").strip().lower()
+        ids = [b.by_alias[cl]] if cl in b.by_alias else list(b.alias)
+        if cl and cl not in b.by_alias:
+            return {"error": "unknown client label; use the labels from the clients tool"}
+        out = []
+        for cid in ids:
+            for r in await trade_notes.read(cid, a.get("symbol")):
+                out.append({"client": b.alias[cid], **r, "note": b.hide(r["note"])})
+        out.sort(key=lambda r: str(r.get("trade_date") or ""), reverse=True)
+        return {"count": len(out), "notes": out[:40],
+                "note": "saved journal notes in the user's own words; quote them, do not invent reasons"}
+
+    async def propose_note(a):
+        sym = str(a.get("symbol") or "").strip()
+        text = str(a.get("text") or "").strip()
+        kind = str(a.get("kind") or "note")
+        if not sym or not text:
+            return {"status": "need_more", "error": "need the stock and the reason"}
+        cl = str(a.get("client") or "").strip().lower()
+        if cl and cl not in b.by_alias:
+            return {"status": "need_more", "error": "unknown client label; ask which client"}
+        if cl:
+            cands = [b.by_alias[cl]]
+        else:
+            cands = list(b.alias)
+        hits = []
+        for cid in cands:
+            r = await trade_notes.resolve(cid, sym)
+            if r["status"] != "not_found":
+                hits.append((cid, r))
+        if not hits:
+            return {"status": "not_found", "error": f"no trade in {sym}" + (f" for {b.alias[cands[0]]}" if cl else "")}
+        if len(hits) > 1:
+            return {"status": "ambiguous", "question": "which client?",
+                    "clients_with_this_stock": [b.alias[c] for c, _ in hits]}
+        cid, r = hits[0]
+        if r["status"] == "ambiguous":
+            return {"status": "ambiguous", "question": "which stock?", "stocks": r["options"]}
+        line = trade_notes.make_line(kind, b.show(text))
+        b.proposals.append({"client_id": cid, "client": b.name.get(cid), "symbol": r["symbol"],
+                            "fingerprint": r["fingerprint"], "kind": kind if kind in trade_notes.KINDS else "note",
+                            "line": line, "existing_note": r["existing_note"], "position": r["position"],
+                            "last_buy": r["last_buy"], "last_sell": r["last_sell"]})
+        return {"status": "awaiting_confirmation", "client": b.alias[cid], "symbol": r["symbol"],
+                "line": b.hide(line), "saved": False}
+
     return [
         ({"name": "book_summary", "description": "Whole book: number of clients, capital deployed, current invested, "
           "market value, realised/unrealised/total P&L, return %, unique stocks, top holding, most invested, "
@@ -252,6 +301,7 @@ def _tools(b: Book) -> list[gemini.Tool]:
               "sort": {"type": "string", "enum": ["recent", "biggest_loss", "biggest_profit"],
                        "description": "Use biggest_loss / biggest_profit for largest losing / winning trades"}}}},
          closed_trades),
+        *gemini.note_tool_decls(trade_notes_tool, propose_note, with_client=True),
     ]
 
 
@@ -290,4 +340,5 @@ async def chat(manager_id: str, body: ChatBody):
                 raise HTTPException(429, "Katha AI is busy; try again in a minute")
             raise HTTPException(502, "Katha AI could not answer right now")
         use = await record(out.get("tokens") or 0)
-    return {"data": {"text": book.show(out["text"]), "looked_up": out["looked_up"], "usage": use}}
+    return {"data": {"text": book.show(out["text"]), "looked_up": out["looked_up"], "usage": use,
+                     "proposals": book.proposals}}

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { api } from '../api.js'
+import { useSarey, sareySupported } from './useSarey.js'
 
 // Floating "Ask Katha" chat for one portfolio. Answers come from Gemini calling the same
 // analytics the dashboard shows; the chip under each answer names what it looked up.
@@ -7,6 +8,7 @@ const TOOL_LABEL = {
   overview: 'Overview', holdings: 'Holdings', allocation: 'Allocation', monthly_returns: 'Monthly returns',
   trade_quality: 'Trade quality', risk: 'Risk', realised_pnl: 'Realised P&L',
   book_summary: 'Book summary', clients: 'Clients', client_portfolio: 'Client portfolio', closed_trades: 'Closed trades',
+  trade_notes: 'Trade notes', propose_note: 'Note draft',
 }
 const SUGGEST = ['How am I doing vs Nifty 50?', 'What drove my returns?', 'Where is my biggest risk?', 'Which month was my worst?']
 // Rotating status lines while an answer is on its way.
@@ -27,7 +29,78 @@ function Thinking({ lines }) {
   )
 }
 
-const SUGGEST_MANAGER = ['How many clients do I have?', 'Which stocks are in the book?', 'Who holds the top holding?', 'Which client has the most unrealised P&L?']
+// A note the chat prepared. Nothing is saved until Save; Save appends the line under the
+// trade's existing note (never overwrites).
+function NoteCard({ p, onDone }) {
+  const [state, setState] = useState('idle') // idle | saving | saved | cancelled | error
+  const [msg, setMsg] = useState('')
+  const t = p.last_sell || p.last_buy
+  async function save() {
+    setState('saving')
+    try { await api.appendTradeNote(p.client_id, p.fingerprint, p.line); setState('saved'); onDone?.() }
+    catch (e) { setState('error'); setMsg(e.message || 'Could not save') }
+  }
+  return (
+    <div style={S.card} data-testid="note-card">
+      <div style={{ fontWeight: 600, marginBottom: 4 }}>Save this note?</div>
+      <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+        {p.client ? `${p.client} · ` : ''}{p.symbol}
+        {t ? ` · ${p.last_sell ? 'sold' : 'bought'} ${t.qty} sh on ${t.date}` : ''}
+      </div>
+      {p.existing_note && <div style={S.old}>{p.existing_note}</div>}
+      <div style={S.line}>{p.line}</div>
+      {state === 'idle' || state === 'error' ? (
+        <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+          <button className="btn" onClick={save}>Save</button>
+          <button className="btn ghost" onClick={() => setState('cancelled')}>Cancel</button>
+          {state === 'error' && <span style={{ color: 'var(--down)', fontSize: 12, alignSelf: 'center' }}>⚠ {msg}</span>}
+        </div>
+      ) : (
+        <div style={{ fontSize: 12, marginTop: 8, color: state === 'saved' ? 'var(--up)' : 'var(--muted)' }}>
+          {state === 'saving' ? 'Saving…' : state === 'saved' ? '✓ Saved to the trade note' : 'Not saved'}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// Dictation: the browser's speech recognition fills the box; the user reviews and presses Send.
+const Recognition = typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition)
+
+function useDictation(setText) {
+  const [listening, setListening] = useState(false)
+  const rec = useRef(null)
+  useEffect(() => () => rec.current?.abort(), [])
+  function toggle(base) {
+    if (listening) { rec.current?.stop(); return }
+    const r = new Recognition()
+    r.lang = 'en-IN'; r.interimResults = true; r.continuous = true
+    const start = base ? base.trimEnd() + ' ' : ''
+    r.onresult = (e) => {
+      let said = ''
+      for (let i = 0; i < e.results.length; i++) said += e.results[i][0].transcript
+      setText((start + said).slice(0, 500))
+    }
+    r.onend = () => setListening(false)
+    r.onerror = () => setListening(false)
+    rec.current = r; r.start(); setListening(true)
+  }
+  return { listening, toggle, stop: () => rec.current?.stop() }
+}
+
+// Read an answer aloud with the browser's voice (Indian English when the device has one).
+function speak(text) {
+  const synth = window.speechSynthesis
+  if (!synth) return
+  if (synth.speaking) { synth.cancel(); return }
+  const u = new SpeechSynthesisUtterance(text)
+  u.lang = 'en-IN'
+  const v = synth.getVoices().find((x) => x.lang === 'en-IN') || synth.getVoices().find((x) => x.lang?.startsWith('en'))
+  if (v) u.voice = v
+  synth.speak(u)
+}
+
+const SUGGEST_MANAGER =['How many clients do I have?', 'Which stocks are in the book?', 'Who holds the top holding?', 'Which client has the most unrealised P&L?']
 
 // Pass clientId for one portfolio, or managerId for the manager's whole book.
 export default function AskKatha({ clientId, managerId }) {
@@ -39,19 +112,39 @@ export default function AskKatha({ clientId, managerId }) {
   const [err, setErr] = useState(null)
   const [on, setOn] = useState(false)  // hidden until the server says Gemini is configured
   const end = useRef(null)
+  const dict = useDictation(setText)
+  // Sarey live voice: transcripts stream into the same chat; a turn's tool look-ups and note
+  // drafts attach to Sarey's reply. 'live' marks the message that is still being spoken.
+  const sarey = useSarey(book ? `managers/${managerId}` : `clients/${clientId}`, (ev) => setMsgs((ms) => {
+    if (ev.type === 'turn') return ms.map((m) => (m.live ? { ...m, live: false } : m))
+    const last = ms[ms.length - 1]
+    if (ev.type === 'user') {
+      if (last?.role === 'user' && last.live) return [...ms.slice(0, -1), { ...last, text: last.text + ev.text }]
+      return [...ms.map((m) => (m.live ? { ...m, live: false } : m)), { role: 'user', text: ev.text.trimStart(), live: true, voice: true }]
+    }
+    const cur = last?.role === 'assistant' && last.live ? last
+      : { role: 'assistant', text: '', looked_up: [], proposals: [], live: true, voice: true }
+    const base = cur === last ? ms.slice(0, -1) : ms.map((m) => (m.live ? { ...m, live: false } : m))
+    if (ev.type === 'sarey') return [...base, { ...cur, text: (cur.text + ev.text).trimStart() }]
+    return [...base, { ...cur, looked_up: cur.looked_up.includes(ev.name) ? cur.looked_up : [...cur.looked_up, ev.name],
+      proposals: [...cur.proposals, ...ev.proposals] }]
+  }))
   useEffect(() => { api.authConfig().then((c) => setOn(!!c?.ai)).catch(() => setOn(false)) }, [])
   useEffect(() => { setMsgs([]); setErr(null) }, [clientId, managerId])
+  useEffect(() => { if (!open) sarey.stop() }, [open])
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }) }, [msgs, busy, open])
 
   async function ask(q) {
     q = (q || '').trim()
     if (!q || busy) return
+    dict.stop()
+    if (sarey.active) sarey.stop()
     const next = [...msgs, { role: 'user', text: q }]
     setMsgs(next); setText(''); setErr(null); setBusy(true)
     try {
       const hist = next.map(({ role, text: t }) => ({ role, text: t }))
       const r = book ? await api.aiManagerChat(managerId, hist) : await api.aiChat(clientId, hist)
-      setMsgs([...next, { role: 'assistant', text: r.text, looked_up: r.looked_up || [] }])
+      setMsgs([...next, { role: 'assistant', text: r.text, looked_up: r.looked_up || [], proposals: r.proposals || [] }])
     } catch (e) {
       setErr(e.status === 503 ? 'Katha AI is not switched on yet.' : (e.message || 'Something went wrong'))
     } finally { setBusy(false) }
@@ -83,18 +176,43 @@ export default function AskKatha({ clientId, managerId }) {
             {msgs.map((m, i) => (
               <div key={i} style={m.role === 'user' ? S.me : S.bot}>
                 <div style={{ whiteSpace: 'pre-wrap' }}>{m.text}</div>
-                {m.looked_up?.length > 0 && (
-                  <div style={S.tags}>Looked up: {m.looked_up.map((t) => TOOL_LABEL[t] || t).join(' · ')}</div>
+                {m.role === 'assistant' && !m.live && (
+                  <div style={S.tags}>
+                    {window.speechSynthesis && <button type="button" onClick={() => speak(m.text)} style={S.speak} aria-label="Read aloud" title="Read aloud">🔊</button>}
+                    {m.looked_up?.length > 0 && <>Looked up: {m.looked_up.map((t) => TOOL_LABEL[t] || t).join(' · ')}</>}
+                  </div>
                 )}
+                {m.proposals?.map((p, j) => <NoteCard key={j} p={p} />)}
               </div>
             ))}
             {busy && <div style={S.bot}><Thinking lines={book ? THINKING_MANAGER : THINKING} /></div>}
+            {sarey.error && <div style={{ color: 'var(--down)', fontSize: 13 }}>⚠ {sarey.error}</div>}
             {err && <div style={{ color: 'var(--down)', fontSize: 13 }}>⚠ {err}</div>}
             <div ref={end} />
           </div>
+          {sarey.active && (
+            <div style={S.live} role="status">
+              <span className="katha-orb" style={sarey.status === 'speaking' ? null : { animationDuration: '3s' }} />
+              <span style={{ flex: 1 }}>{sarey.status === 'connecting' ? 'Connecting to Sarey…'
+                : sarey.status === 'speaking' ? 'Sarey is speaking — talk to interrupt' : 'Sarey is listening…'}</span>
+              {sarey.left != null && <span style={{ fontVariantNumeric: 'tabular-nums', color: 'var(--muted)' }} title="Voice time left today">
+                {Math.floor(sarey.left / 60)}:{String(sarey.left % 60).padStart(2, '0')} left</span>}
+              <button type="button" onClick={sarey.stop} style={S.end}>End</button>
+            </div>
+          )}
           <form onSubmit={(e) => { e.preventDefault(); ask(text) }} style={S.form}>
-            <input value={text} onChange={(e) => setText(e.target.value)} placeholder={book ? 'Ask about your book…' : 'Ask about your portfolio…'}
+            <input value={text} onChange={(e) => setText(e.target.value)} placeholder={dict.listening ? 'Listening… speak now' : book ? 'Ask about your book…' : 'Ask about your portfolio…'}
               maxLength={500} style={S.input} autoFocus />
+            {Recognition && (
+              <button type="button" onClick={() => dict.toggle(text)} aria-label={dict.listening ? 'Stop dictation' : 'Speak your question'}
+                title={dict.listening ? 'Stop' : 'Speak'} style={{ ...S.mic, ...(dict.listening ? S.micOn : null) }}>
+                {dict.listening ? '■' : '🎙'}
+              </button>
+            )}
+            {sareySupported && !sarey.active && (
+              <button type="button" onClick={() => { dict.stop(); sarey.start() }} disabled={busy}
+                aria-label="Talk to Sarey (live voice)" title="Talk to Sarey — live voice" style={S.mic}>〰</button>
+            )}
             <button className="btn" disabled={busy || !text.trim()}>Send</button>
           </form>
         </div>
@@ -118,5 +236,13 @@ const S = {
   tags: { marginTop: 6, fontSize: 11, color: 'var(--muted)' },
   chip: { fontSize: 12, padding: '6px 10px', borderRadius: 999, border: '1px solid var(--line, #ddd)', background: 'transparent', cursor: 'pointer', color: 'inherit' },
   form: { display: 'flex', gap: 8, padding: 10, borderTop: '1px solid var(--line, #e5e5e5)' },
+  card: { marginTop: 8, padding: 10, borderRadius: 10, border: '1px solid var(--line, #ddd)', background: 'var(--surface, #fff)' },
+  old: { fontSize: 12, color: 'var(--muted)', whiteSpace: 'pre-wrap', marginTop: 6 },
+  line: { fontSize: 13, whiteSpace: 'pre-wrap', marginTop: 4, padding: '4px 8px', borderLeft: '3px solid var(--up, #0f7a5a)' },
+  speak: { border: 'none', background: 'transparent', cursor: 'pointer', padding: '0 6px 0 0', fontSize: 13 },
+  mic: { width: 38, borderRadius: 8, border: '1px solid var(--line, #ddd)', background: 'transparent', cursor: 'pointer', fontSize: 16, color: 'inherit' },
+  micOn: { background: 'var(--down, #c0392b)', color: '#fff', borderColor: 'transparent' },
+  live: { display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', fontSize: 13, borderTop: '1px solid var(--line, #e5e5e5)', background: 'var(--bg, #f4f4f2)' },
+  end: { border: 'none', borderRadius: 999, padding: '4px 12px', cursor: 'pointer', background: 'var(--down, #c0392b)', color: '#fff', fontSize: 12, fontWeight: 600 },
   input: { flex: 1, padding: '8px 10px', borderRadius: 8, border: '1px solid var(--line, #ddd)', fontSize: 14, background: 'transparent', color: 'inherit' },
 }

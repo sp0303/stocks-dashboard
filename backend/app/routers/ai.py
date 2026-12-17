@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
 
 from app.routers import portfolio as P
-from app.services import ai_quota, analytics, gemini
+from app.services import ai_quota, analytics, gemini, trade_notes
 from app.services.auth import require_client_access
 
 router = APIRouter(prefix="/api/clients/{client_id}/ai", tags=["ai"],
@@ -85,7 +85,33 @@ async def _realised(cid: str) -> dict:
     return _shrink({k: v for k, v in d.items() if k != "days"})
 
 
-def _tools(cid: str) -> list[gemini.Tool]:
+def _note_tools(cid: str, proposals: list[dict]) -> list[gemini.Tool]:
+    async def read(a):
+        rows = await trade_notes.read(cid, a.get("symbol"))
+        return {"count": len(rows), "notes": rows,
+                "note": "saved journal notes in the user's own words; quote them, do not invent reasons"}
+
+    async def propose(a):
+        sym, text = str(a.get("symbol") or "").strip(), str(a.get("text") or "").strip()
+        if not sym or not text:
+            return {"status": "need_more", "error": "need the stock and the reason"}
+        r = await trade_notes.resolve(cid, sym)
+        if r["status"] == "not_found":
+            return {"status": "not_found", "error": r.get("reason")}
+        if r["status"] == "ambiguous":
+            return {"status": "ambiguous", "question": "which stock?", "stocks": r["options"]}
+        kind = str(a.get("kind") or "note")
+        line = trade_notes.make_line(kind, text)
+        proposals.append({"client_id": cid, "client": None, "symbol": r["symbol"], "fingerprint": r["fingerprint"],
+                          "kind": kind if kind in trade_notes.KINDS else "note", "line": line,
+                          "existing_note": r["existing_note"], "position": r["position"],
+                          "last_buy": r["last_buy"], "last_sell": r["last_sell"]})
+        return {"status": "awaiting_confirmation", "symbol": r["symbol"], "line": line, "saved": False}
+
+    return gemini.note_tool_decls(read, propose, with_client=False)
+
+
+def _tools(cid: str, proposals: list[dict] | None = None) -> list[gemini.Tool]:
     def t(name, desc, run, params=None):
         decl = {"name": name, "description": desc}
         if params:
@@ -107,6 +133,7 @@ def _tools(cid: str) -> list[gemini.Tool]:
         t("risk", "Concentration, health score and risk alerts.", lambda a: _risk(cid)),
         t("realised_pnl", "Realised P&L summary: total, win and loss days, best and worst day.",
           lambda a: _realised(cid)),
+        *_note_tools(cid, proposals if proposals is not None else []),
     ]
 
 
@@ -128,13 +155,15 @@ async def chat(client_id: str, body: ChatBody):
         raise HTTPException(400, "the last message must be a question")
     async with ai_quota.budget("client", client_id) as record:
         try:
-            out = await gemini.chat(msgs, _tools(client_id))
+            proposals: list[dict] = []
+            out = await gemini.chat(msgs, _tools(client_id, proposals),
+                                    system=gemini.CHAT_SYSTEM + "\n" + gemini.NOTES_RULES)
         except RuntimeError as e:
             if str(e) == "rate_limited":
                 raise HTTPException(429, "Katha AI is busy; try again in a minute")
             raise HTTPException(502, "Katha AI could not answer right now")
         use = await record(out.pop("tokens", 0) or 0)
-    return {"data": {**out, "usage": use}}
+    return {"data": {**out, "usage": use, "proposals": proposals}}
 
 
 SUMMARY_SYSTEM = (

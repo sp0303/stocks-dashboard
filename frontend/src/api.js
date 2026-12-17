@@ -86,6 +86,13 @@ export const api = {
   // ── Katha AI (Gemini; figures only) ──
   aiChat: (clientId, messages) => _postJson(`/api/clients/${clientId}/ai/chat`, { messages }).then((r) => r.data),
   aiManagerChat: (managerId, messages) => _postJson(`/api/managers/${managerId}/ai/chat`, { messages }).then((r) => r.data),
+  // Sarey live voice: base is 'managers/<id>' or 'clients/<id>'.
+  aiLiveSession: (base) => _postJson(`/api/${base}/ai/live/session`, {}).then((r) => r.data),
+  // keepalive: still delivered when the tab is closing, so unused voice seconds are refunded.
+  aiLiveEnd: (base, sid) => req(`/api/${base}/ai/live/session/${sid}/end`, { method: 'POST', keepalive: true }),
+  aiLiveTool: (base, name, args) => _postJson(`/api/${base}/ai/live/tool`, { name, args }).then((r) => r.data),
+  appendTradeNote: (clientId, fingerprint, line) =>
+    _postJson(`/api/clients/${clientId}/trades/${encodeURIComponent(fingerprint)}/note/append`, { line }).then((r) => r.data),
   aiSummary: (clientId) => req(`/api/clients/${clientId}/ai/summary`).then((r) => r.data),
 
   // ── Super Admin: members (Google sign-ins) ──
