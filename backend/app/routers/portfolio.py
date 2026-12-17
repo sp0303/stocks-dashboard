@@ -785,12 +785,30 @@ async def holding_summary_narrative(client_id: str):
     request on this server for the entire call (single uvicorn worker)."""
     trades = await _trades_or_404(client_id)
     rows = analytics.holding_summary(trades)
-    narrative = thinking = None
+    narrative = thinking = source = None
     if rows:
-        narrative, thinking = await run_in_threadpool(narrate, rows)
+        # Gemini first (the only provider configured in production), cached per client and
+        # per set of indicators so a page reload does not pay for the same paragraph twice.
+        from app.services import gemini, llm
+        facts = llm.indicators_text(rows)
+        key = (client_id, facts)
+        narrative = _NARRATIVE_CACHE.get(key)
+        if facts and not narrative:
+            narrative = await gemini.generate_text(llm.SYSTEM_PROMPT, facts)
+            if narrative:
+                if len(_NARRATIVE_CACHE) > 500:
+                    _NARRATIVE_CACHE.clear()
+                _NARRATIVE_CACHE[key] = narrative
+        source = "gemini" if narrative else None
         if not narrative:
-            narrative = fallback_narrate(rows)
-    return {"data": {"narrative": narrative, "thinking": thinking}}
+            narrative, thinking = await run_in_threadpool(narrate, rows)  # Ollama / Cloudflare
+            source = "llm" if narrative else None
+        if not narrative:
+            narrative, source = fallback_narrate(rows), "rules"
+    return {"data": {"narrative": narrative, "thinking": thinking, "source": source}}
+
+
+_NARRATIVE_CACHE: dict[tuple[str, str], str] = {}
 
 
 @router.get("/{client_id}/dividends")

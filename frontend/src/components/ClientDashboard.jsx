@@ -10,7 +10,6 @@ import Watchlist from './Watchlist.jsx'
 import { CorporateActionsFeed } from './CorporateActions.jsx'
 import { AccountSelector } from './AccountSelector.jsx'
 import { AccountManager } from './AccountManager.jsx'
-import { PortfolioViewer } from './PortfolioViewer.jsx'
 
 
 // One continuously-scrolling page: every section is always mounted, the nav
@@ -69,7 +68,6 @@ export default function ClientDashboard({ client }) {
   const sections = [
     { key: 'upload', label: 'Upload' },
     { key: 'overview', label: 'Overview' },
-    { key: 'portfolio-viewer', label: 'Portfolio Sync' },
     { key: 'holdings', label: 'Holdings' },
     { key: 'allocation', label: 'Allocation' },
     { key: 'performance', label: 'Performance' },
@@ -78,7 +76,6 @@ export default function ClientDashboard({ client }) {
     { key: 'playbook', label: 'Playbook' },
     { key: 'corp-actions', label: 'Corporate Actions' },
     { key: 'watchlist', label: 'Watchlist' },
-    { key: 'kite-accounts', label: 'Kite Accounts' },
   ]
 
   useEffect(() => {
@@ -135,10 +132,6 @@ export default function ClientDashboard({ client }) {
           <OverviewSection client={client} reload={reload} onChanged={() => setReload((n) => n + 1)} />
         </Section>
 
-        <Section sectionKey="portfolio-viewer" title="Portfolio Sync" sectionRef={(el) => (sectionRefs.current['portfolio-viewer'] = el)}>
-          <PortfolioViewer clientId={client.id} />
-        </Section>
-
         <Section sectionKey="holdings" title="Holdings" sectionRef={(el) => (sectionRefs.current.holdings = el)}>
           <HoldingsSection client={client} reload={reload} onOpenStock={setSymbol} />
         </Section>
@@ -171,9 +164,6 @@ export default function ClientDashboard({ client }) {
           <Watchlist scope="clients" id={client.id} title="Client watchlist" />
         </Section>
 
-        <Section sectionKey="kite-accounts" title="Kite Account Management" sectionRef={(el) => (sectionRefs.current['kite-accounts'] = el)}>
-          <AccountManager clientId={client.id} onAccountAdded={() => setReload((n) => n + 1)} />
-        </Section>
       </div>
     </div>
   )
@@ -376,8 +366,7 @@ function UploadBar({ client, onDone }) {
 
       {mode === 'kite' ? (
         <div>
-          <strong>Kite Account Management</strong>
-          <div className="sub" style={{ margin: 0, marginBottom: 12 }}>Manage your Kite accounts above. Use manual upload for other trade sources.</div>
+          <AccountManager clientId={client.id} onAccountAdded={() => { setReloadAccounts((n) => n + 1); onDone?.() }} />
         </div>
       ) : (
         <div>
@@ -671,7 +660,6 @@ function TargetAlerts({ alerts }) {
 }
 
 function Overview({ client, reload, onChanged }) {
-  const [basis, setBasis] = useState('current')
 
   // CRITICAL: Load immediately
   const p = useAsync(() => api.portfolio(client.id), [client.id, reload])
@@ -679,7 +667,6 @@ function Overview({ client, reload, onChanged }) {
 
   // DEFERRED: Load after critical content renders for better perceived performance
   const c = useAsync(() => api.concentration(client.id), [client.id, reload])
-  const alloc = useAsync(() => api.allocation(client.id, 'sector', basis), [client.id, reload, basis])
   const rm = useAsync(() => api.riskMonitoring(client.id), [client.id, reload])
   const alerts = useAsync(() => api.thesisAlerts(client.id), [client.id, reload])
   if (p.loading) return <Loading what="portfolio" />
@@ -744,7 +731,7 @@ function Overview({ client, reload, onChanged }) {
           <Stat label="Volatility" value={m.data.volatility != null ? pct(m.data.volatility * 100) : '—'} sub="annual" title="Standard deviation of daily returns, annualized" />
           <Stat label="Max Drawdown" value={m.data.max_drawdown != null ? pct(m.data.max_drawdown * 100) : '—'} tone="down" sub="peak-to-trough" />
           <Stat label="Beta" value={m.data.beta != null ? m.data.beta.toFixed(3) : '—'} sub="vs Nifty 50" title="1.0 = moves with market" />
-          <Stat label="Alpha" value={m.data.alpha != null ? (m.data.alpha >= 0 ? '+' : '') + pct(m.data.alpha * 100) : '—'} tone={m.data.alpha >= 0 ? 'up' : 'down'} sub="vs benchmark" title="Excess return after risk adjustment" />
+          <Stat label="Alpha" value={m.data.alpha != null ? pct(m.data.alpha * 100) : '—'} tone={m.data.alpha >= 0 ? 'up' : 'down'} sub="vs benchmark" title="Excess return after risk adjustment" />
         </div>
       )}
       {!rm.loading && !rm.error && rm.data && !rm.data.error && (
@@ -754,7 +741,9 @@ function Overview({ client, reload, onChanged }) {
             <Stat label="Health Score" value={rm.data.health_score || '—'} sub={`${rm.data.health_score || 0}/100`} title="Risk concentration & volatility assessment" />
             <Stat label="Top 10 Holdings" value={pctPlain(rm.data.concentration?.top_10_pct)} sub="of portfolio" title="Concentration in largest 10 positions" />
             <Stat label="Largest Sector" value={rm.data.concentration?.largest_sector} sub={pctPlain(rm.data.concentration?.largest_sector_pct)} />
-            <Stat label="Total Positions" value={rm.data.total_positions} sub="open holdings" />
+            {!c.loading && !c.error && c.data?.largest_stock && (
+              <Stat label="Largest Stock" value={c.data.largest_stock.symbol} sub={pctPlain(c.data.largest_stock.pct)} />
+            )}
           </div>
           {rm.data.alerts && rm.data.alerts.size > 0 && (
             <div style={{ padding: '1rem', background: 'var(--bg-alt)', borderRadius: '4px', marginTop: '1rem' }}>
@@ -784,30 +773,6 @@ function Overview({ client, reload, onChanged }) {
         </div>
       )}
       <ManualTradesPanel client={client} onChanged={onChanged} />
-      {!c.loading && !c.error && c.data.largest_stock && (
-        <>
-          <h2>Concentration</h2>
-          <div className="cards">
-            <Stat label="Top 5 holdings" value={pctPlain(c.data.top5_pct)} sub="of portfolio" />
-            <Stat label="Largest stock" value={`${c.data.largest_stock.symbol}`} sub={pctPlain(c.data.largest_stock.pct)} />
-            <Stat label="Largest sector" value={c.data.largest_sector.key} sub={pctPlain(c.data.largest_sector.pct)} />
-          </div>
-        </>
-      )}
-      {!alloc.loading && !alloc.error && alloc.data.length > 0 && (
-        <>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
-            <h2 style={{ margin: 0 }}>Sector allocation</h2>
-            <BasisToggle basis={basis} setBasis={setBasis} />
-          </div>
-          <AllocationChart data={alloc.data.filter(a => a.key !== 'Unclassified')} height={260} outerRadius={95} innerRadius={45} labelKey="Sector" />
-          {alloc.data.some(a => a.key === 'Unclassified') && (
-            <div className="warn-banner" style={{ marginTop: 12 }}>
-              ⚠ {inrFull(alloc.data.find(a => a.key === 'Unclassified')?.value)} in unclassified sectors — update your watchlist sector assignments
-            </div>
-          )}
-        </>
-      )}
     </div>
   )
 }
@@ -1169,7 +1134,6 @@ function Performance({ client, reload, onOpenStock }) {
             value={pct(x.data?.xirr != null ? x.data.xirr * 100 : null)}
             sub={x.data?.xirr != null ? 'money-weighted — weights returns by how much capital was invested' : 'not computable — very short, high-return round trips push the required rate off the chart'}
           />
-          <Stat label="CAGR (time-weighted)" value={pct(x.data?.cagr != null ? x.data.cagr * 100 : null)} sub={x.data?.cagr != null ? "per-unit return, ignores how much money was in" : "needs a full year of history"} />
           <Stat label="Portfolio growth" value={inr(absoluteGain)} tone={absoluteGain >= 0 ? 'up' : 'down'} sub={`${inr(endValue)} held · ${inr(netCashIn)} net cash in`} />
         </div>
       )}

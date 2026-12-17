@@ -149,3 +149,55 @@ def test_per_client_upload_unchanged(book):
     r = c.post(f"/api/clients/{ids['coded']}/tradebooks",
                files={"file": ("tb.xlsx", _xlsx("AB1234"), "application/octet-stream")}, headers=h)
     assert r.status_code == 200 and r.json()["data"]["summary"]["imported"] == 1
+
+
+def test_dry_run_describes_the_file_and_writes_nothing(book):
+    """The chat's tradebook card: preview first, import only on Save."""
+    c, h, m1, _, ids = book
+    body = _xlsx("AB1234", "Asha Rao", n=3)
+    r = c.post(f"/api/managers/{m1}/tradebooks?dry_run=true",
+               files={"file": ("tb.xlsx", body, "application/octet-stream")}, headers=h)
+    assert r.status_code == 200, r.text
+    d = r.json()["data"]
+    assert d["preview"] is True and d["client"]["id"] == ids["coded"] and d["matched_by"] == "account"
+    assert d["summary"] == {"parsed": 3, "errors": 0} and d["already_uploaded"] is False
+    assert d["date_from"] == d["date_to"] == "2026-10-06"
+    assert _count(c, h, ids["coded"]) == 0
+    assert c.get(f"/api/clients/{ids['coded']}/tradebooks", headers=h).json()["data"] == []
+    # Save = the normal upload. A second preview of the same file says it is already there, and
+    # still writes nothing; guards still apply to previews.
+    assert _up(c, h, m1, body).status_code == 200 and _count(c, h, ids["coded"]) == 3
+    again = c.post(f"/api/clients/{ids['coded']}/tradebooks?dry_run=true",
+                   files={"file": ("tb.xlsx", body, "application/octet-stream")}, headers=h)
+    assert again.status_code == 200 and again.json()["data"]["already_uploaded"] is True
+    assert again.json()["data"]["client"]["name"] == "Asha Rao"
+    wrong = c.post(f"/api/clients/{ids['uncoded']}/tradebooks?dry_run=true",
+                   files={"file": ("tb.xlsx", _xlsx("ZZ9999"), "application/octet-stream")}, headers=h)
+    assert wrong.status_code == 422 and _count(c, h, ids["uncoded"]) == 0
+
+
+def test_holding_narrative_uses_gemini_cached_then_falls_back(book, monkeypatch):
+    from app.services import gemini
+    c, h, m1, _, ids = book
+    assert _up(c, h, m1, _xlsx("AB1234", n=2)).status_code == 200
+    calls = []
+
+    async def fake(system, user):
+        calls.append(user)
+        return "Two open INFY positions."
+    monkeypatch.setattr(gemini, "generate_text", fake)
+    url = f"/api/clients/{ids['coded']}/holding-summary/narrative"
+    d = c.get(url, headers=h).json()["data"]
+    assert d["narrative"] == "Two open INFY positions." and d["source"] == "gemini"
+    assert "Open positions" in calls[0]
+    assert c.get(url, headers=h).json()["data"]["narrative"] == d["narrative"] and len(calls) == 1  # cached
+
+    async def down(system, user):
+        return None
+    monkeypatch.setattr(gemini, "generate_text", down)
+    monkeypatch.setattr(settings, "ollama_enabled", False)
+    monkeypatch.setattr(settings, "cf_api_token", "")
+    from app.routers import portfolio
+    portfolio._NARRATIVE_CACHE.clear()
+    d = c.get(url, headers=h).json()["data"]
+    assert d["source"] == "rules" and d["narrative"]

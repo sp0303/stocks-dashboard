@@ -37,6 +37,9 @@ The owner wants public sign-up, member management and AI features live now, befo
    * Audio goes from the browser to Google, so the server cannot meter it. A session start reserves all remaining seconds. `POST …/ai/live/session/{id}/end` refunds the unused part, measured on the server clock. A session that never reports keeps the full reservation, so the error is always toward the limit. There is one session at a time, and fewer than 10 s left means 429.
    * The browser shows a countdown and hangs up at the limit. The ephemeral token expires at the allowance plus 30 s.
    * Notes are still drafts until the user presses Save.
+8. **Tradebooks from the chat, and the holding narrative on Gemini (17 Dec 2026).**
+   * 📎 in Ask Katha attaches a broker tradebook. The server checks it with `?dry_run=true` on the existing upload endpoints: the same parse, routing and account guards, and **no writes**. The chat shows a card naming the client, the trade count and dates. **Save** runs the normal upload; Cancel imports nothing. The model never reads the file.
+   * The "Holding highlights" narrative used Ollama or Cloudflare, and neither is configured in production, so it always showed the rules-based text. It now asks Gemini first (`generate_text` on the same indicator facts, cached per client and facts). If Gemini is off or fails, it falls back to Ollama/Cloudflare, then to rules. The response carries `source`.
 
 ## Consequences
 

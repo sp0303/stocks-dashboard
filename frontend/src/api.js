@@ -227,18 +227,18 @@ export const api = {
     Object.entries(params).forEach(([k, v]) => { if (v) q.set(k, v) })
     return req(`/api/managers/${id}/holdings/heatmap?${q}`).then((r) => r.data)
   },
-  uploadTradebook: (clientId, file, { force = false } = {}) => {
+  uploadTradebook: (clientId, file, { force = false, dryRun = false } = {}) => {
     const fd = new FormData()
     fd.append('file', file)
-    const q = force ? '?force=true' : ''
+    const q = dryRun ? '?dry_run=true' : force ? '?force=true' : ''
     return req(`/api/clients/${clientId}/tradebooks${q}`, { method: 'POST', body: fd }).then((r) => r.data)
   },
   uploads: (clientId) => req(`/api/clients/${clientId}/tradebooks`).then((r) => r.data),
   // any tradebook from the manager's book; the server routes it to the matching client
-  uploadManagerTradebook: (managerId, file, { force = false } = {}) => {
+  uploadManagerTradebook: (managerId, file, { force = false, dryRun = false } = {}) => {
     const fd = new FormData()
     fd.append('file', file)
-    const q = force ? '?force=true' : ''
+    const q = dryRun ? '?dry_run=true' : force ? '?force=true' : ''
     return req(`/api/managers/${managerId}/tradebooks${q}`, { method: 'POST', body: fd }).then((r) => r.data)
   },
   deleteUpload: (clientId, uploadId) =>

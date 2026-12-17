@@ -64,6 +64,46 @@ function NoteCard({ p, onDone }) {
   )
 }
 
+// A tradebook attached in the chat. The server has only checked it (dry run: which client,
+// how many trades, which dates); nothing is imported until Save, which is the normal upload.
+function TradebookCard({ t, file, managerId, clientId }) {
+  const [state, setState] = useState('idle') // idle | saving | saved | cancelled | error
+  const [msg, setMsg] = useState('')
+  const c = t.client || {}
+  async function save() {
+    setState('saving')
+    try {
+      const opts = { force: !!t.already_uploaded }
+      const r = managerId ? await api.uploadManagerTradebook(managerId, file, opts) : await api.uploadTradebook(clientId, file, opts)
+      const s = r.summary
+      setMsg(`Imported ${s.imported} trades (${s.duplicates} already there, ${s.errors} errors).`)
+      setState('saved')
+    } catch (e) { setState('error'); setMsg(e.message || 'Could not import') }
+  }
+  return (
+    <div style={S.card} data-testid="tradebook-card">
+      <div style={{ fontWeight: 600, marginBottom: 4 }}>Add this tradebook?</div>
+      <div style={{ fontSize: 13 }}>{t.summary.parsed} trades{t.date_from ? `, ${t.date_from} to ${t.date_to}` : ''}</div>
+      <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+        For {c.name || 'this client'}{c.client_code ? ` · ${c.client_code}` : ''}{t.matched_by ? ` (matched by ${t.matched_by === 'account' ? 'account code' : 'name'})` : ''}
+        {t.summary.errors ? ` · ${t.summary.errors} rows could not be read` : ''}
+      </div>
+      {t.already_uploaded && <div style={S.old}>This exact file was uploaded before. Saving again adds only trades that are missing.</div>}
+      {state === 'idle' || state === 'error' ? (
+        <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+          <button className="btn" onClick={save}>Save</button>
+          <button className="btn ghost" onClick={() => setState('cancelled')}>Cancel</button>
+          {state === 'error' && <span style={{ color: 'var(--down)', fontSize: 12, alignSelf: 'center' }}>⚠ {msg}</span>}
+        </div>
+      ) : (
+        <div style={{ fontSize: 12, marginTop: 8, color: state === 'saved' ? 'var(--up)' : 'var(--muted)' }}>
+          {state === 'saving' ? 'Importing…' : state === 'saved' ? `✓ ${msg} Refresh the page to see them.` : 'Not imported'}
+        </div>
+      )}
+    </div>
+  )
+}
+
 // Dictation: the browser's speech recognition fills the box; the user reviews and presses Send.
 const Recognition = typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition)
 
@@ -112,6 +152,7 @@ export default function AskKatha({ clientId, managerId }) {
   const [err, setErr] = useState(null)
   const [on, setOn] = useState(false)  // hidden until the server says Gemini is configured
   const end = useRef(null)
+  const fileRef = useRef(null)
   const dict = useDictation(setText)
   // Sarey live voice: transcripts stream into the same chat; a turn's tool look-ups and note
   // drafts attach to Sarey's reply. 'live' marks the message that is still being spoken.
@@ -150,6 +191,19 @@ export default function AskKatha({ clientId, managerId }) {
     } finally { setBusy(false) }
   }
 
+  async function attach(file) {
+    if (!file || busy) return
+    const next = [...msgs, { role: 'user', text: `📎 ${file.name}`, file: true }]
+    setMsgs(next); setErr(null); setBusy(true)
+    try {
+      const t = book ? await api.uploadManagerTradebook(managerId, file, { dryRun: true })
+        : await api.uploadTradebook(clientId, file, { dryRun: true })
+      setMsgs([...next, { role: 'assistant', text: 'I checked the file. Nothing is added until you press Save.', tradebook: { t, file } }])
+    } catch (e) {
+      setMsgs([...next, { role: 'assistant', text: `I can't add this file: ${(e.message || 'it could not be read').replace(/\.+$/, '')}.` }])
+    } finally { setBusy(false) }
+  }
+
   if (!on) return null
   return (
     <>
@@ -183,6 +237,7 @@ export default function AskKatha({ clientId, managerId }) {
                   </div>
                 )}
                 {m.proposals?.map((p, j) => <NoteCard key={j} p={p} />)}
+                {m.tradebook && <TradebookCard t={m.tradebook.t} file={m.tradebook.file} managerId={managerId} clientId={clientId} />}
               </div>
             ))}
             {busy && <div style={S.bot}><Thinking lines={book ? THINKING_MANAGER : THINKING} /></div>}
@@ -213,6 +268,10 @@ export default function AskKatha({ clientId, managerId }) {
               <button type="button" onClick={() => { dict.stop(); sarey.start() }} disabled={busy}
                 aria-label="Talk to Sarey (live voice)" title="Talk to Sarey — live voice" style={S.mic}>〰</button>
             )}
+            <input ref={fileRef} type="file" accept=".xlsx,.xls" hidden
+              onChange={(e) => { attach(e.target.files[0]); e.target.value = '' }} />
+            <button type="button" onClick={() => fileRef.current?.click()} disabled={busy}
+              aria-label="Attach a tradebook" title="Add a tradebook (.xlsx)" style={S.mic}>📎</button>
             <button className="btn" disabled={busy || !text.trim()}>Send</button>
           </form>
         </div>

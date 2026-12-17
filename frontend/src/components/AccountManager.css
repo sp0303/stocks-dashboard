@@ -1,3 +1,12 @@
+/* This file was written against --color-* names the app never defines (the Add Account button
+   was white on nothing). Map them onto the app theme so light and dark both work. */
+.account-manager {
+  --color-bg-secondary: var(--surface-2); --color-border: var(--line);
+  --color-primary: var(--accent); --color-primary-hover: var(--accent-ink); --color-primary-rgb: 15, 122, 90;
+  --color-danger: var(--down); --color-success: var(--up);
+  --color-text: var(--ink); --color-text-secondary: var(--muted); --color-text-tertiary: var(--faint);
+}
+
 .account-manager {
   background: var(--color-bg-secondary);
   border: 1px solid var(--color-border);

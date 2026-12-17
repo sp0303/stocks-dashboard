@@ -45,7 +45,10 @@ NOTES_RULES = (
     "the note is ready and they should press Save to add it. Never say a note was saved. If it returns "
     "ambiguous, need_more or not_found, ask the one question needed (which client or which stock). "
     "For 'why did I/we buy or sell X' questions, call trade_notes and quote the saved notes; if there "
-    "are none, say no note is saved for that trade. Quoting a note is allowed even if it has numbers."
+    "are none, say no note is saved for that trade. Quoting a note is allowed even if it has numbers. "
+    "Tradebooks: you cannot read files. When the user wants to add or upload a tradebook, tell them to "
+    "attach the broker's .xlsx with the paperclip button below; you will check it and show a card, and "
+    "nothing is added until they press Save."
 )
 
 

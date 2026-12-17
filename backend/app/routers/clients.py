@@ -444,23 +444,27 @@ async def delete_client(client_id: str, _: auth.Identity = Depends(auth.require_
 @router.post("/clients/{client_id}/tradebooks")
 async def upload_tradebook(client_id: str, file: UploadFile = File(...),
                            force: bool = Query(False, description="re-import a file already uploaded; trades are still deduped"),
+                           dry_run: bool = Query(False, description="check and describe the file; write nothing"),
                            _: auth.Identity = Depends(auth.require_client_access)):
     store = get_store()
     client = await store.get_client(client_id)
     if not client:
         raise HTTPException(404, "client not found")
-    return {"data": await _import_tradebook(store, client, await file.read(), file.filename, force)}
+    result = await _import_tradebook(store, client, await file.read(), file.filename, force, dry_run)
+    result["client"] = {"id": client_id, "name": client.get("name"), "client_code": client.get("client_code")}
+    return {"data": result}
 
 
 async def _import_tradebook(store, client: dict, content: bytes, file_name: str | None,
-                            force: bool) -> dict:
+                            force: bool, dry_run: bool = False) -> dict:
     """Import one tradebook into one client. Every account guard lives here, so the
     per-client upload and the manager's auto-routed upload enforce the same rules."""
     import io
 
     client_id = client["id"]
     fhash = ingestion.file_hash(content)
-    if not force and await store.upload_exists(client_id, fhash):
+    already = await store.upload_exists(client_id, fhash)
+    if already and not force and not dry_run:
         raise HTTPException(409, "this exact file was already uploaded")
 
     parsed = ingestion.parse_tradebook(io.BytesIO(content), client_id_hint=client.get("client_code"))
@@ -495,6 +499,11 @@ async def _import_tradebook(store, client: dict, content: bytes, file_name: str 
                 f"this tradebook is for account {file_code}, which belongs to another client "
                 f"({owner.get('name')}). Upload it there.",
             )
+
+    if dry_run:  # every guard above has passed; describe what Save would import
+        return {"preview": True, "file_name": file_name, "already_uploaded": already,
+                "date_from": parsed.date_from, "date_to": parsed.date_to,
+                "summary": {"parsed": len(parsed.trades), "errors": len(parsed.errors)}}
 
     # tag every trade with our internal client id and the upload that brought it in, so
     # the upload can be deleted later (a deduped trade keeps its first upload's id)
@@ -548,6 +557,7 @@ def _name_key(name: str | None) -> frozenset[str]:
 @router.post("/managers/{manager_id}/tradebooks")
 async def upload_manager_tradebook(manager_id: str, file: UploadFile = File(...),
                                    force: bool = Query(False, description="re-import a file already uploaded"),
+                                   dry_run: bool = Query(False, description="find the client and describe the file; write nothing"),
                                    _: auth.Identity = Depends(auth.require_manager_scope)):
     """Upload any tradebook from the manager's book; it is routed to the client it belongs to.
 
@@ -599,7 +609,7 @@ async def upload_manager_tradebook(manager_id: str, file: UploadFile = File(...)
         raise HTTPException(422, f"no client in your book matches this tradebook ({who}). "
                                  f"Add the client with that account code first, or upload it from the client's page.")
 
-    result = await _import_tradebook(store, target, content, file.filename, force)
+    result = await _import_tradebook(store, target, content, file.filename, force, dry_run)
     result["client"] = {"id": target["id"], "name": target.get("name"),
                         "client_code": target.get("client_code") or parsed.file_client_id}
     result["matched_by"] = matched_by

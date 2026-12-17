@@ -182,6 +182,12 @@ def _narrate_cloudflare(indicators_text: str) -> str | None:
         return None
 
 
+def indicators_text(summary_rows: list[dict]) -> str | None:
+    """The exact text an LLM is given to narrate (None when there is nothing to narrate)."""
+    ind = compute_indicators(summary_rows)
+    return _indicators_text(ind) if ind is not None else None
+
+
 def narrate(summary_rows: list[dict]) -> tuple[str | None, str | None]:
     """Returns (narrative, thinking). thinking is only ever populated by the
     Ollama path — Cloudflare and the deterministic fallback have none."""
