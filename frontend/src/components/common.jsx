@@ -73,3 +73,20 @@ export const PALETTE = [
   '#0f7a5a', '#3a86c8', '#c97b1e', '#8a5cd1', '#c0455a',
   '#2aa198', '#b58900', '#6c8ea0', '#9b5094', '#5a8f4d',
 ]
+
+// A button that runs an authenticated download and shows progress/errors, so a failed
+// download says why instead of doing nothing.
+export function DownloadButton({ label, title, onDownload, onError, className = '' }) {
+  const [busy, setBusy] = React.useState(false)
+  const [err, setErr] = React.useState(null)
+  async function run() {
+    setBusy(true); setErr(null)
+    try { await onDownload() } catch (e) { setErr(e.message); onError && onError(e.message) } finally { setBusy(false) }
+  }
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+      <button type="button" className={`btn ${className}`} onClick={run} disabled={busy} title={title}>{busy ? 'Preparing…' : label}</button>
+      {err && !onError && <span className="err" style={{ fontSize: 12 }}>{err}</span>}
+    </span>
+  )
+}

@@ -91,7 +91,7 @@ h2{font-size:16px;margin:26px 0 12px;letter-spacing:-.01em}
 
 /* AI summary card */
 .ai-summary{background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--accent);
-  border-radius:12px;padding:16px 20px;margin-top:8px}
+  border-radius:12px;padding:16px 20px;margin:8px 0 28px}
 .ai-summary-head{display:flex;align-items:center;gap:8px;margin-bottom:10px}
 .ai-summary-badge{font-family:var(--mono);font-size:10px;letter-spacing:.08em;text-transform:uppercase;
   padding:3px 8px;border-radius:999px;background:var(--accent-wash);color:var(--accent-ink);font-weight:700}

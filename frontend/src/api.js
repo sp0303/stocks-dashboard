@@ -355,30 +355,6 @@ export const api = {
   corpActionsCoverage: () => req('/api/corporate-actions/coverage').then((r) => r.data),
   corpActionsRefresh: () => req('/api/corporate-actions/refresh', { method: 'POST' }).then((r) => r.data),
   corpActionsRefreshAll: () => req('/api/corporate-actions/refresh-all', { method: 'POST' }).then((r) => r.data),
-  // Kite broker integration (trades + account data)
-  kiteAuthenticate: (clientId, credentials) =>
-    req(`/api/clients/${clientId}/broker/kite/authenticate`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(credentials),
-    }).then((r) => r.data),
-  kiteSyncTrades: (clientId) =>
-    req(`/api/clients/${clientId}/broker/kite/sync`, { method: 'POST' }).then((r) => r.data),
-  kiteStatus: (clientId) =>
-    req(`/api/clients/${clientId}/broker/kite/status`).then((r) => r.data),
-  // Multi-account Kite management
-  kiteListAccounts: (clientId) =>
-    req(`/api/clients/${clientId}/broker/kite/accounts`).then((r) => r.data),
-  kiteAddAccount: (clientId, credentials) =>
-    req(`/api/clients/${clientId}/broker/kite/accounts`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(credentials),
-    }).then((r) => r.data),
-  kiteDeleteAccount: (clientId, accountId) =>
-    req(`/api/clients/${clientId}/broker/kite/accounts/${accountId}`, { method: 'DELETE' }).then((r) => r.data),
-  kiteSelectAccount: (clientId, accountId) =>
-    req(`/api/clients/${clientId}/broker/kite/accounts/${accountId}/select`, { method: 'PUT' }).then((r) => r.data),
-  kiteSyncAccount: (clientId, accountId) =>
-    req(`/api/clients/${clientId}/broker/kite/accounts/${accountId}/sync`, { method: 'POST' }).then((r) => r.data),
   // Portfolio viewer - manual sync
   portfolioSync: (clientId) =>
     req(`/api/clients/${clientId}/sync-portfolio`, { method: 'POST' }).then((r) => r.data),

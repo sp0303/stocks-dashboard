@@ -1,11 +1,10 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react'
 import { api, inr, inrFull, pct, pctPlain } from '../api.js'
-import { Stat, PnL, PctPnL, Loading, ErrorBox, useAsync, PALETTE, UP, DOWN, money, ChartBox, lazyNamed } from './common.jsx'
+import { Stat, PnL, PctPnL, Loading, ErrorBox, useAsync, PALETTE, UP, DOWN, money, ChartBox, lazyNamed, DownloadButton } from './common.jsx'
 import StockAnalysis from './StockAnalysis.jsx'
 import Watchlist from './Watchlist.jsx'
 import { CorporateActionsFeed } from './CorporateActions.jsx'
-import { AccountSelector } from './AccountSelector.jsx'
-import { AccountManager } from './AccountManager.jsx'
+import TradebookUpload from './TradebookUpload.jsx'
 import { OnScroll, jumpTo } from './OnScroll.jsx'
 
 const loadCharts = () => import('./ClientCharts.jsx')
@@ -141,7 +140,7 @@ export default function ClientDashboard({ client }) {
 
         {/* ONE PAGE, NO TABS */}
         <Section sectionKey="upload" title="Upload Tradebook" sectionRef={(el) => (sectionRefs.current.upload = el)}>
-          <UploadBar client={client} span={span} onDone={bump} />
+          <TradebookUpload client={client} span={span} onDone={bump} />
         </Section>
 
         {!empty && <>
@@ -205,228 +204,6 @@ export default function ClientDashboard({ client }) {
   )
 }
 
-
-// A button that runs an authenticated download and shows progress/errors, so a failed
-// download says why instead of doing nothing.
-function DownloadButton({ label, title, onDownload, onError }) {
-  const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState(null)
-  async function run() {
-    setBusy(true); setErr(null)
-    try { await onDownload() } catch (e) { setErr(e.message); onError && onError(e.message) } finally { setBusy(false) }
-  }
-  return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-      <button type="button" className="btn" onClick={run} disabled={busy} title={title}>{busy ? 'Preparing…' : label}</button>
-      {err && !onError && <span className="err" style={{ fontSize: 12 }}>{err}</span>}
-    </span>
-  )
-}
-
-// Every tradebook uploaded for this client, newest first, with a delete per upload.
-// Deleting removes only the trades that upload brought in; uploads from before trades
-// were linked to their upload (trade_count null) can only have their record removed.
-function UploadHistory({ client, reload, onChanged }) {
-  const u = useAsync(() => api.uploads(client.id), [client.id, reload])
-  const [busyId, setBusyId] = useState(null)
-  const [err, setErr] = useState(null)
-  const [showDeleted, setShowDeleted] = useState(false)
-  const all = u.data || []
-  const rows = showDeleted ? all : all.filter((x) => x.status !== 'DELETED')
-  const deletedCount = all.length - all.filter((x) => x.status !== 'DELETED').length
-  const fmt = (s) => (s ? new Date(s).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—')
-
-  async function remove(x) {
-    const legacy = x.trade_count == null
-    const text = legacy
-      ? `Delete the record of "${x.file_name}"?\n\nThis upload is from before trades were linked to their file, so its trades cannot be told apart from other uploads. Only the record is removed; the trades stay.`
-      : `Delete "${x.file_name}" and the ${x.trade_count} trade(s) it brought in?\n\nManual trades and trades from other uploads are not touched. This cannot be undone; re-upload the file to bring them back.`
-    if (!window.confirm(text)) return
-    setBusyId(x.id); setErr(null)
-    try {
-      await api.deleteUpload(client.id, x.id)
-      onChanged()
-    } catch (e) {
-      setErr(e.message)
-    } finally {
-      setBusyId(null)
-    }
-  }
-
-  if (u.loading && !u.data) return <Loading what="uploads" />
-  if (u.error) return <ErrorBox error={u.error} />
-  return (
-    <div style={{ marginTop: 14 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-        <strong style={{ fontSize: 13 }}>Previous uploads</strong>
-        {deletedCount > 0 && (
-          <label className="sub" style={{ margin: 0, fontSize: 12 }}>
-            <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> show {deletedCount} deleted
-          </label>
-        )}
-      </div>
-      {!rows.length ? <div className="sub" style={{ marginTop: 6 }}>No tradebooks uploaded yet.</div> : (
-        <div style={{ overflowX: 'auto', marginTop: 6 }}>
-          <table className="ledger" style={{ fontSize: 12, width: "100%" }}>
-            <thead>
-              <tr><th>#</th><th style={{ textAlign: 'left' }}>File</th><th>Uploaded</th><th>Covers</th><th>Imported</th><th>Dupes</th><th>In book</th><th></th></tr>
-            </thead>
-            <tbody>
-              {rows.map((x) => {
-                const deleted = x.status === 'DELETED'
-                return (
-                  <tr key={x.id} style={deleted ? { opacity: 0.5 } : undefined}>
-                    <td className="tnum">v{x.version}</td>
-                    <td style={{ textAlign: 'left', maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={x.file_name}>{x.file_name}</td>
-                    <td>{fmt(x.uploaded_at)}</td>
-                    <td>{x.date_from && x.date_to ? `${x.date_from} → ${x.date_to}` : '—'}</td>
-                    <td className="tnum">{x.imported_count}</td>
-                    <td className="tnum">{x.duplicate_count}</td>
-                    <td className="tnum" title={x.trade_count == null ? 'Older upload: trades not linked to this file' : ''}>{deleted ? `deleted ${fmt(x.deleted_at)}` : x.trade_count == null ? 'not linked' : x.trade_count}</td>
-                    <td>{!deleted && !client.managed && (
-                      <button className="btn ghost" disabled={busyId === x.id} onClick={() => remove(x)} style={{ color: 'var(--down)' }}>
-                        {busyId === x.id ? 'Deleting…' : 'Delete'}
-                      </button>
-                    )}</td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {err && <div className="err" style={{ marginTop: 6 }}>{err}</div>}
-    </div>
-  )
-}
-
-function UploadBar({ client, span, onDone }) {
-  const inputRef = useRef()
-  const [msg, setMsg] = useState(null)
-  const [busy, setBusy] = useState(false)
-  const [mode, setMode] = useState(client.managed == null ? 'kite' : 'manual') // clients start at the file upload
-  const [kiteApiKey, setKiteApiKey] = useState('')
-  const [kiteAccessToken, setKiteAccessToken] = useState('')
-  const [reloadAccounts, setReloadAccounts] = useState(0)
-  const [hist, setHist] = useState(0)
-
-  async function connectKite() {
-    if (!kiteApiKey || !kiteAccessToken) {
-      setMsg({ ok: false, text: 'Please enter Kite API Key and Access Token' })
-      return
-    }
-    setBusy(true); setMsg(null)
-    try {
-      const r = await api.kiteAuthenticate(client.id, {
-        api_key: kiteApiKey,
-        access_token: kiteAccessToken,
-      })
-      setMsg({ ok: true, text: `Connected! User: ${r.user_name}` })
-      setKiteApiKey('')
-      setKiteAccessToken('')
-    } catch (e) {
-      setMsg({ ok: false, text: e.message })
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function syncKiteTrades() {
-    setBusy(true); setMsg(null)
-    try {
-      const r = await api.kiteSyncTrades(client.id)
-      setMsg({ ok: true, text: `Synced! Imported ${r.imported} trades. Cash: ₹${(r.cash / 1e5).toFixed(2)}L` })
-      onDone()
-    } catch (e) {
-      setMsg({ ok: false, text: e.message })
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function upload(file) {
-    if (!file) return
-    setBusy(true); setMsg(null)
-    try {
-      let r
-      try {
-        r = await api.uploadTradebook(client.id, file)
-      } catch (e) {
-        // 409 = this exact file was uploaded before. Let the user re-import it on purpose;
-        // trades already stored are still skipped by fingerprint, only missing ones are added.
-        if (e.status !== 409 || !window.confirm(
-          'This exact file was already uploaded.\n\n' +
-          'Upload it again anyway? Trades already stored are skipped; only missing ones are added.'
-        )) throw e
-        r = await api.uploadTradebook(client.id, file, { force: true })
-      }
-      const s = r.summary
-      setMsg({ ok: true, text: `Imported ${s.imported} trades (${s.duplicates} duplicates skipped, ${s.errors} errors).` })
-      setHist((n) => n + 1)
-      onDone()
-    } catch (e) {
-      setMsg({ ok: false, text: e.message })
-    } finally {
-      setBusy(false)
-      if (inputRef.current) inputRef.current.value = ''
-    }
-  }
-
-  const earliestDate = span.data?.first_date ? new Date(span.data.first_date) : null
-  const latestDate = span.data?.last_date ? new Date(span.data.last_date) : null
-  const daysOld = latestDate ? Math.floor((Date.now() - latestDate) / 86400000) : null
-
-  const formatDate = (d) => d?.toLocaleDateString('en-IN', { year: 'numeric', month: 'short', day: 'numeric' })
-
-  return (
-    <div className="panel" style={{ padding: 14, marginTop: 8 }}>
-      {!client.managed && <div style={{ display: 'flex', gap: 8, marginBottom: 12, alignItems: 'center' }}>
-        <div style={{ flex: 1 }}>
-          <button onClick={() => setMode('kite')} style={{ padding: '6px 12px', background: mode === 'kite' ? 'var(--up)' : 'transparent', border: '1px solid var(--line)', cursor: 'pointer', fontWeight: mode === 'kite' ? 'bold' : 'normal' }}>🔗 Kite API</button>
-          <button onClick={() => setMode('manual')} style={{ padding: '6px 12px', marginLeft: 8, background: mode === 'manual' ? 'var(--up)' : 'transparent', border: '1px solid var(--line)', cursor: 'pointer', fontWeight: mode === 'manual' ? 'bold' : 'normal' }}>📤 Manual Upload</button>
-        </div>
-        <AccountSelector clientId={client.id} onAccountChange={() => setReloadAccounts((n) => n + 1)} />
-      </div>}
-
-      {mode === 'kite' ? (
-        <div>
-          <AccountManager clientId={client.id} onAccountAdded={() => { setReloadAccounts((n) => n + 1); onDone?.() }} />
-        </div>
-      ) : (
-        <div>
-          <strong>{client.managed == null ? 'Manual Kite Tradebook Upload' : 'Upload your tradebook'}</strong>
-          <div className="sub" style={{ margin: 0 }}>Zerodha, Upstox, Groww or Axis equity tradebook (.xlsx). Re-uploads dedupe automatically.</div>
-          <div className="sub" style={{ margin: '8px 0 0 0', fontSize: 12, color: 'var(--muted)' }}>
-            📊 Market data (LTP, prices) from Angel One
-          </div>
-          {earliestDate && latestDate && (
-            <div className="sub" style={{ margin: '8px 0 0 0', fontSize: 12, color: 'var(--muted)' }}>
-              Trades: <strong>{formatDate(earliestDate)}</strong> to <strong>{formatDate(latestDate)}</strong>
-              {daysOld > 0 && (
-                <span style={{ color: daysOld > 30 ? 'var(--down)' : 'var(--muted)', marginLeft: 8 }}>
-                  ({daysOld} days old)
-                </span>
-              )}
-            </div>
-          )}
-          <div style={{ marginTop: 12, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-            <input ref={inputRef} type="file" accept=".xlsx,.xls" onChange={(e) => upload(e.target.files[0])} disabled={busy} />
-            {span.data?.total > 0 && <DownloadButton
-              label="⬇ Download tradebook"
-              title="Every stored trade for this client — including same-day and manually added ones — as an Excel file in the broker's own tradebook layout. It can be uploaded again without creating duplicates."
-              onDownload={() => api.downloadTradebook(client.id)}
-              onError={(text) => setMsg({ ok: false, text })}
-            />}
-          </div>
-          <UploadHistory client={client} reload={hist} onChanged={() => { setHist((n) => n + 1); onDone() }} />
-        </div>
-      )}
-
-      {busy && <div className="loading" style={{ padding: '8px 0 0' }}>Processing…</div>}
-      {msg && <div style={{ marginTop: 10 }} className={msg.ok ? '' : 'err'}>{msg.ok ? '✓ ' : ''}{msg.text}</div>}
-    </div>
-  )
-}
 
 // Splits an LLM narrative into bullet points regardless of whether the model used
 // "* " markers on one line or actual newlines — both show up across runs/models.
