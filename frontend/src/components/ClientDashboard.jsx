@@ -15,49 +15,99 @@ const DistributionChart = lazyNamed(loadCharts, 'DistributionChart')
 const MonthlyPnlChart = lazyNamed(loadCharts, 'MonthlyPnlChart')
 
 
-// One continuously-scrolling page: sections mount as they come near the screen, the nav
-// highlights whichever section is under the sticky header as you scroll, and
-// clicking a nav item still jumps straight there.
-function Section({ sectionKey, title, sectionRef, children }) {
+// One long scrolling page. Sections mount as they come near the screen; the side menu marks
+// the one being read and jumps to any of them.
+const MENU = [
+  { group: 'Investments', items: [
+    { key: 'overview', label: 'Overview' },
+    { key: 'holdings', label: 'Holdings' },
+    { key: 'allocation', label: 'Allocation' },
+    { key: 'performance', label: 'Performance' },
+  ] },
+  { group: 'Kept separate', items: [
+    { key: 'intraday', label: 'Intraday' },
+    { key: 'ipos', label: 'IPOs' },
+    { key: 'dividends', label: 'Dividends' },
+    { key: 'corp-actions', label: 'Corporate actions' },
+  ] },
+  { group: 'Review', items: [
+    { key: 'trade-analytics', label: 'Trade analytics' },
+    { key: 'playbook', label: 'Playbook' },
+    { key: 'watchlist', label: 'Watchlist' },
+  ] },
+  { group: 'Trades', items: [{ key: 'upload', label: 'Upload tradebook' }] },
+]
+const MENU_LABEL = Object.fromEntries(MENU.flatMap((g) => g.items.map((i) => [i.key, i.label])))
+
+// Until its data is in, a section reserves `height`. `style.order` can move it to the top.
+function Section({ id, title, height, seen, eager, style, children }) {
   return (
-    <section ref={sectionRef} id={`section-${sectionKey}`} className="dash-section">
+    <section id={`section-${id}`} className="dash-section" style={style}>
       {title && <h2 className="section-title">{title}</h2>}
-      {children}
+      {height ? <OnScroll id={id} height={height} seen={seen} eager={eager}>{children}</OnScroll> : children}
     </section>
   )
 }
 
-
-function SubNav({ sections, sectionRefs, activeSection }) {
-  const scrollToSection = (sectionKey) => {
-    const el = document.getElementById(`section-${sectionKey}`)
-    if (el) jumpTo(el)
-  }
-  return (
-    <div style={{ background: 'var(--bg)', overflowX: 'auto', padding: '0 1.5rem 0.5rem' }}>
-      <div style={{ display: 'flex', gap: '0.5rem', minWidth: 'min-content' }}>
-        {sections.map((s) => (
-          <button
-            key={s.key}
-            onClick={() => scrollToSection(s.key)}
-            style={{
-              padding: '0.5rem 1rem',
-              borderRadius: 999,
-              border: '1px solid var(--line)',
-              background: activeSection === s.key ? 'var(--accent)' : 'transparent',
-              color: activeSection === s.key ? 'white' : 'var(--ink)',
-              fontWeight: activeSection === s.key ? 600 : 400,
-              cursor: 'pointer',
-              fontSize: '0.875rem',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {s.label}
-          </button>
-        ))}
-      </div>
+function MenuList({ active, badges, onPick }) {
+  return MENU.map((g) => (
+    <div key={g.group} className="client-menu-group">
+      <div className="client-menu-title">{g.group}</div>
+      {g.items.map((i) => (
+        <button key={i.key} type="button" className="client-menu-item" onClick={() => onPick(i.key)}
+          aria-current={active === i.key ? 'location' : undefined}>
+          <span>{i.label}</span>
+          {badges[i.key] && <span className={`client-menu-badge${badges[i.key].fix ? ' fix' : ''}`}>{badges[i.key].text}</span>}
+        </button>
+      ))}
     </div>
-  )
+  ))
+}
+
+// The section being read: the lowest one whose top has passed the upper part of the screen.
+// Reads positions rather than visible area, so sections taller than the screen count too.
+// A picked section stays marked until the reader scrolls: the last ones may be too short to
+// reach the top of the screen.
+function useActiveSection(mainRef, enabled) {
+  const [active, setActive] = useState('overview')
+  const picked = useRef(false)
+  useEffect(() => {
+    if (!enabled || !mainRef.current) return
+    let frame = 0
+    const read = () => {
+      frame = 0
+      if (picked.current) return
+      const tops = [...mainRef.current.querySelectorAll('.dash-section')]
+        .map((el) => ({ key: el.id.replace('section-', ''), top: el.getBoundingClientRect().top }))
+        .sort((a, b) => a.top - b.top)
+      if (!tops.length) return
+      const atEnd = window.scrollY > 0 && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2
+      const line = Math.max(140, window.innerHeight * 0.3)
+      setActive((atEnd ? tops[tops.length - 1] : tops.filter((t) => t.top <= line).pop() || tops[0]).key)
+    }
+    const queue = () => { if (!frame) frame = requestAnimationFrame(read) }
+    const release = () => { picked.current = false }
+    const input = ['wheel', 'touchmove', 'pointerdown', 'keydown']
+    const ro = new ResizeObserver(queue)
+    ro.observe(mainRef.current)
+    window.addEventListener('scroll', queue, { passive: true })
+    window.addEventListener('resize', queue)
+    input.forEach((n) => window.addEventListener(n, release, { passive: true }))
+    return () => {
+      cancelAnimationFrame(frame); ro.disconnect()
+      window.removeEventListener('scroll', queue)
+      window.removeEventListener('resize', queue)
+      input.forEach((n) => window.removeEventListener(n, release))
+    }
+  }, [enabled, mainRef])
+  const pick = useCallback((key) => {
+    const el = document.getElementById(`section-${key}`)
+    if (!el) return
+    picked.current = true
+    setActive(key)
+    jumpTo(el)
+  }, [])
+  return [active, pick]
 }
 
 export default function ClientDashboard({ client }) {
@@ -65,10 +115,9 @@ export default function ClientDashboard({ client }) {
   // One stable callback: an inline one changes on every scroll and re-renders the memoised sections.
   const bump = useCallback(() => setReload((n) => n + 1), [])
   const [symbol, setSymbol] = useState(null) // drilled into a single stock
-  const [searchHoldings, setSearchHoldings] = useState('')
-  const [activeSection, setActiveSection] = useState('upload')
-  const sectionRefs = useRef({})
-  const observerRef = useRef(null)
+  const [menuOpen, setMenuOpen] = useState(false) // phones only
+  const barRef = useRef(null)
+  const mainRef = useRef(null)
   const seen = useRef(new Set()).current // sections already mounted, kept while a stock is open
   const span = useAsync(() => api.tradeSpan(client.id), [client.id, reload])
   // A client's own screen before the first tradebook: only the upload box, not a page of "no trades".
@@ -77,128 +126,109 @@ export default function ClientDashboard({ client }) {
   const hadTrades = useRef(false)
   if (span.data) hadTrades.current = span.data.total > 0
   const empty = own && !hadTrades.current && (!!span.data || (!client.client_code && !span.error))
+  // With no trades yet the upload box comes first, and stays there for this visit so its result is
+  // still in view once the sections appear.
+  const uploadFirst = useRef(false)
+  if (empty || span.data?.total === 0) uploadFirst.current = true
 
-  const sections = empty ? [] : [
-    { key: 'upload', label: 'Upload' },
-    { key: 'overview', label: 'Overview' },
-    { key: 'holdings', label: 'Holdings' },
-    { key: 'allocation', label: 'Allocation' },
-    { key: 'performance', label: 'Performance' },
-    { key: 'trade-analytics', label: 'Trade Analytics' },
-    { key: 'dividends', label: 'Dividends' },
-    { key: 'playbook', label: 'Playbook' },
-    { key: 'corp-actions', label: 'Corporate Actions' },
-    { key: 'watchlist', label: 'Watchlist' },
-  ]
+  // One read of the book for the overview, the intraday and IPO sections and the menu counts.
+  const read = useAsync(() => (empty ? Promise.resolve(null) : api.portfolio(client.id)), [client.id, reload, empty])
+  // Right after the first upload the sections draw once before this read starts: no data yet means loading.
+  const book = read.data || read.error ? read : { ...read, loading: true }
+  const missing = book.data?.unmatched_sell_symbols?.length || 0
+  const badges = {
+    holdings: book.data?.open_positions ? { text: book.data.open_positions } : null,
+    ipos: missing ? { text: `${missing} to fix`, fix: true } : null,
+  }
+
+  const [active, pick] = useActiveSection(mainRef, !empty && !symbol)
+  const choose = (key) => { setMenuOpen(false); pick(key) }
 
   useEffect(() => {
-    if (observerRef.current) observerRef.current.disconnect()
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) {
-            const sectionKey = entry.target.id.replace('section-', '')
-            setActiveSection(sectionKey)
-            break
-          }
-        }
-      },
-      { threshold: 0.3 }
-    )
-
-    sections.forEach((s) => {
-      const el = document.getElementById(`section-${s.key}`)
-      if (el) observer.observe(el)
-    })
-
-    observerRef.current = observer
-    return () => observer.disconnect()
-  }, [empty, symbol])
+    if (!menuOpen) return
+    const onKey = (e) => { if (e.key === 'Escape') setMenuOpen(false) }
+    const onDown = (e) => { if (!barRef.current?.contains(e.target)) setMenuOpen(false) }
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('pointerdown', onDown)
+    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('pointerdown', onDown) }
+  }, [menuOpen])
 
   if (symbol) {
     return <StockAnalysis client={client} symbol={symbol} onBack={() => setSymbol(null)} />
   }
 
   return (
-    <div>
-      {/* STICKY HEADER + SUB-NAV as one unit, so the tab bar never hides behind the
-          taller title (the old bug: title ~4.75rem tall but the nav stuck at top:3.5rem). */}
-      <div style={{ position: 'sticky', top: 0, background: 'var(--bg)', zIndex: 10, borderBottom: '1px solid var(--line)' }}>
-        <div style={{ padding: '0.55rem 1.5rem 0.35rem' }}>
-          <h1 style={{ margin: 0, fontSize: '1.2rem', lineHeight: 1.2 }}>{client.name}</h1>
-          <p className="sub mono" style={{ margin: '0.1rem 0 0 0', fontSize: '0.78rem' }}>{client.client_code || (own ? '' : 'no broker code')}</p>
+    <div className={`client-page${empty ? ' is-empty' : ''}`}>
+      <div className="client-bar" ref={barRef}>
+        <div className="client-bar-in">
+          <div className="client-bar-name">
+            <h1>{client.name}</h1>
+            <p className="sub mono">{client.client_code || (own ? '' : 'no broker code')}</p>
+          </div>
+          {!empty && <>
+            {!client.managed && <button type="button" className="btn client-bar-upload" onClick={() => choose('upload')}>Upload tradebook</button>}
+            <button type="button" className="client-menu-toggle" aria-expanded={menuOpen} aria-controls="client-menu-sheet" onClick={() => setMenuOpen((v) => !v)}>
+              <span className="client-menu-now">{MENU_LABEL[active]}</span>
+              <span className="client-menu-word">{menuOpen ? 'Close' : 'Menu'}</span>
+            </button>
+          </>}
         </div>
-        {!empty && <SubNav sections={sections} sectionRefs={sectionRefs} activeSection={activeSection} />}
+        {menuOpen && !empty && (
+          <nav id="client-menu-sheet" className="client-menu-sheet" aria-label="Sections">
+            <MenuList active={active} badges={badges} onPick={choose} />
+          </nav>
+        )}
       </div>
 
-      {/* UNIFIED SCROLLABLE DASHBOARD — full width with modest side gutters */}
-      <div style={{ maxWidth: '1760px', margin: '0 auto', padding: '1rem 1.5rem' }}>
-        {empty
-          ? span.data && <p className="sub" style={{ margin: '0 0 12px' }}>Welcome. Upload your broker's tradebook and your portfolio appears here.</p>
-          : <AISummaryCard client={client} reload={reload} />}
+      <div className="client-shell">
+        {!empty && (
+          <nav className="client-menu" aria-label="Sections">
+            <MenuList active={active} badges={badges} onPick={choose} />
+          </nav>
+        )}
 
-        {/* ONE PAGE, NO TABS */}
-        <Section sectionKey="upload" title="Upload Tradebook" sectionRef={(el) => (sectionRefs.current.upload = el)}>
-          <TradebookUpload client={client} span={span} onDone={bump} />
-        </Section>
-
-        {!empty && <>
-        <Section sectionKey="overview" title="Overview" sectionRef={(el) => (sectionRefs.current.overview = el)}>
-          <OnScroll id="overview" height={600} seen={seen} eager>
-            <OverviewSection client={client} reload={reload} onChanged={bump} />
-          </OnScroll>
-        </Section>
-
-        <Section sectionKey="holdings" title="Holdings" sectionRef={(el) => (sectionRefs.current.holdings = el)}>
-          <OnScroll id="holdings" height={500} seen={seen} eager>
-            <HoldingsSection client={client} reload={reload} onOpenStock={setSymbol} />
-          </OnScroll>
-        </Section>
-
-        <Section sectionKey="allocation" title="Allocation" sectionRef={(el) => (sectionRefs.current.allocation = el)}>
-          <OnScroll id="allocation" height={420} seen={seen}>
-            <AllocationSection client={client} reload={reload} />
-          </OnScroll>
-        </Section>
-
-        <Section sectionKey="performance" title="Performance" sectionRef={(el) => (sectionRefs.current.performance = el)}>
-          <OnScroll id="performance" height={640} seen={seen}>
-            <PerformanceSection client={client} reload={reload} onOpenStock={setSymbol} />
-          </OnScroll>
-        </Section>
-
-        <Section sectionKey="trade-analytics" title="Trade Analytics" sectionRef={(el) => (sectionRefs.current['trade-analytics'] = el)}>
-          <OnScroll id="trade-analytics" height={1100} seen={seen}>
-            <TradeAnalyticsSection client={client} reload={reload} />
-          </OnScroll>
-        </Section>
-
-        <Section sectionKey="dividends" title="Dividends" sectionRef={(el) => (sectionRefs.current.dividends = el)}>
-          <OnScroll id="dividends" height={300} seen={seen}>
-            <DividendsSection client={client} />
-          </OnScroll>
-        </Section>
-
-        <Section sectionKey="playbook" title="Playbook" sectionRef={(el) => (sectionRefs.current.playbook = el)}>
-          <OnScroll id="playbook" height={700} seen={seen}>
-            <PlaybookSection client={client} reload={reload} />
-          </OnScroll>
-        </Section>
-
-        <Section sectionKey="corp-actions" title="Corporate Actions" sectionRef={(el) => (sectionRefs.current['corp-actions'] = el)}>
-          <OnScroll id="corp-actions" height={300} seen={seen}>
-            <CorporateActionsFeed client={client} />
-          </OnScroll>
-        </Section>
-
-        <Section sectionKey="watchlist" sectionRef={(el) => (sectionRefs.current.watchlist = el)}>
-          <OnScroll id="watchlist" height={300} seen={seen}>
-            <Watchlist scope="clients" id={client.id} title={own ? 'Watchlist' : 'Client watchlist'} readOnly={client.managed} own={own} />
-          </OnScroll>
-        </Section>
-        </>}
-
+        <div className="client-main" ref={mainRef}>
+          {!empty && <>
+            <AISummaryCard client={client} reload={reload} />
+            <Section id="overview" title="Overview" height={600} seen={seen} eager>
+              <OverviewSection client={client} reload={reload} book={book} onPick={pick} />
+            </Section>
+            <Section id="holdings" title="Holdings" height={500} seen={seen} eager>
+              <HoldingsSection client={client} reload={reload} onOpenStock={setSymbol} />
+            </Section>
+            <Section id="allocation" title="Allocation" height={420} seen={seen}>
+              <AllocationSection client={client} reload={reload} />
+            </Section>
+            <Section id="performance" title="Performance" height={640} seen={seen}>
+              <PerformanceSection client={client} reload={reload} onOpenStock={setSymbol} />
+            </Section>
+            <Section id="intraday" title="Intraday" height={300} seen={seen}>
+              <IntradaySection client={client} reload={reload} book={book} />
+            </Section>
+            <Section id="ipos" title="IPOs and missing buy prices" height={200} seen={seen}>
+              <IposSection client={client} reload={reload} book={book} onChanged={bump} />
+            </Section>
+            <Section id="dividends" title="Dividends" height={300} seen={seen}>
+              <DividendsSection client={client} />
+            </Section>
+            <Section id="corp-actions" title="Corporate actions" height={300} seen={seen}>
+              <CorporateActionsFeed client={client} />
+            </Section>
+            <Section id="trade-analytics" title="Trade analytics" height={1100} seen={seen}>
+              <TradeAnalyticsSection client={client} reload={reload} />
+            </Section>
+            <Section id="playbook" title="Playbook" height={700} seen={seen}>
+              <PlaybookSection client={client} reload={reload} />
+            </Section>
+            <Section id="watchlist" height={300} seen={seen}>
+              <Watchlist scope="clients" id={client.id} title={own ? 'Watchlist' : 'Client watchlist'} readOnly={client.managed} own={own} />
+            </Section>
+          </>}
+          <Section id="upload" title="Upload tradebook" style={uploadFirst.current ? { order: -1 } : undefined}>
+            {empty && span.data && <p className="sub" style={{ margin: '0 0 12px' }}>Welcome. Upload your broker's tradebook and your portfolio appears here.</p>}
+            <TradebookUpload client={client} span={span} onDone={bump} />
+          </Section>
+        </div>
       </div>
     </div>
   )
@@ -272,7 +302,7 @@ function BasisToggle({ basis, setBasis }) {
   )
 }
 
-// Inline fixer inside the unmatched-sell banner: add the acquisition cost (an
+// Inline fixer in the IPOs section: add the acquisition cost (an
 // opening BUY) for an IPO/bonus/pre-window share so it stops being excluded.
 function OpeningTradeFixer({ client, symbols, onChanged }) {
   const [sym, setSym] = useState(symbols[0] || '')
@@ -314,20 +344,20 @@ function OpeningTradeFixer({ client, symbols, onChanged }) {
 
 // Lists opening/adjustment trades added by hand, with a remove control. Only renders
 // when there are any, so it stays out of the way for clean tradebooks.
-function ManualTradesPanel({ client, onChanged }) {
-  const [reload, setReload] = useState(0)
+function ManualTradesPanel({ client, reload, onChanged }) {
   const m = useAsync(() => api.manualTrades(client.id), [client.id, reload])
   const rows = m.data || []
-  if (m.loading || !rows.length) return null
+  if (m.loading) return <Loading what="added trades" />
+  if (m.error) return <ErrorBox error={m.error} />
+  if (!rows.length) return null
 
   async function remove(fp) {
     await api.deleteManualTrade(client.id, fp)
-    setReload((n) => n + 1)
     onChanged?.()
   }
 
   return (
-    <div className="panel" style={{ padding: 12, marginBottom: 12 }}>
+    <div className="panel tbl-scroll" style={{ padding: 12, marginTop: 12 }}>
       <div className="sub" style={{ margin: '0 0 6px' }}>
         Manual opening/adjustment trades (not from the tradebook — IPO/bonus/pre-window):
       </div>
@@ -349,6 +379,49 @@ function ManualTradesPanel({ client, onChanged }) {
           ))}
         </tbody>
       </table>
+    </div>
+  )
+}
+
+// Shares sold with no buy in the tradebook: usually an IPO allotment, a bonus, or a buy from
+// before the tradebook starts. The buy price is added here; rows already added are listed.
+function Ipos({ client, reload, book, onChanged }) {
+  if (book.loading) return <Loading what="IPOs" />
+  if (book.error) return <ErrorBox error={book.error} />
+  const symbols = book.data?.unmatched_sell_symbols || []
+  return (
+    <div>
+      <p className="sub">
+        Shares allotted in an IPO are not in a broker's tradebook, so a later sale shows up without a buy.
+        Bonus shares and shares bought before the tradebook starts look the same.
+      </p>
+      {symbols.length > 0 ? (
+        <div className="warn-banner">
+          <b>{symbols.join(', ')}</b> {symbols.length > 1 ? 'were' : 'was'} sold with no matching
+          buy ({inrFull(book.data.unmatched_sell_value)} of proceeds). The buy price is unknown, so this is left out of
+          Realized P&amp;L rather than counted as pure profit.{' '}
+          {client.managed ? 'Your manager can add the buy price to include it.' : 'Add the buy price to include it.'}
+          {!client.managed && <OpeningTradeFixer key={symbols.join()} client={client} symbols={symbols} onChanged={onChanged} />}
+        </div>
+      ) : <div className="empty">Nothing to fix. Every sale has a matching buy.</div>}
+      <ManualTradesPanel client={client} reload={reload} onChanged={onChanged} />
+    </div>
+  )
+}
+
+// Same-day round trips: their own pool, never part of Total P&L or return %.
+function Intraday({ client, reload, book }) {
+  const pnl = book.data?.intraday_realized_pnl
+  return (
+    <div>
+      {!!pnl && (
+        <div className="cards">
+          <Stat label="Intraday P&L" value={inr(pnl)} tone={pnl >= 0 ? 'up' : 'down'} sub="not in Total P&L or return %" />
+        </div>
+      )}
+      <PlaybookByStockTable client={client} reload={reload} intraday
+        intro="Stocks bought and sold on the same day, merged stock-wise (speculative per Section 43(5))."
+        emptyMsg="No intraday (same-day) trades." />
     </div>
   )
 }
@@ -381,10 +454,7 @@ function TargetAlerts({ alerts }) {
   )
 }
 
-function Overview({ client, reload, onChanged }) {
-
-  // CRITICAL: Load immediately
-  const p = useAsync(() => api.portfolio(client.id), [client.id, reload])
+function Overview({ client, reload, book: p, onPick }) {
   const m = useAsync(() => api.metrics(client.id), [client.id, reload])
 
   // DEFERRED: Load after critical content renders for better perceived performance
@@ -394,7 +464,7 @@ function Overview({ client, reload, onChanged }) {
   if (p.loading) return <Loading what="portfolio" />
   if (p.error) return <ErrorBox error={p.error} />
   const d = p.data
-  if (!d.total_trades) return <div className="empty">No trades yet. Upload a tradebook above to see the portfolio.</div>
+  if (!d.total_trades) return <div className="empty">No trades yet. Upload a tradebook to see the portfolio.</div>
 
   // Calculate holding period
   const getHoldingPeriod = () => {
@@ -435,9 +505,6 @@ function Overview({ client, reload, onChanged }) {
         <Stat label="Total P&L" value={inr(d.total_pnl)} tone={d.total_pnl >= 0 ? 'up' : 'down'} sub={`${pct(d.return_pct)} over ${getHoldingPeriod()}`} />
         <Stat label="Realized P&L" value={inr(d.realized_pnl)} tone={d.realized_pnl >= 0 ? 'up' : 'down'} />
         <Stat label="Unrealized P&L" value={inr(d.unrealized_pnl)} tone={d.unrealized_pnl >= 0 ? 'up' : 'down'} />
-        {d.intraday_realized_pnl != null && d.intraday_realized_pnl !== 0 && (
-          <Stat label="Intraday P&L" value={inr(d.intraday_realized_pnl)} tone={d.intraday_realized_pnl >= 0 ? 'up' : 'down'} title="Same-day round trips (a separate pool): not part of Total P&L or return %" />
-        )}
         <Stat label="Open positions" value={d.open_positions} sub={`${d.stored_trade_count ?? d.total_trades} trades`} />
         <Stat label="Last trade date" value={d.last_trade_date ? d.last_trade_date : '—'} sub="most recent trade" />
       </div>
@@ -487,15 +554,18 @@ function Overview({ client, reload, onChanged }) {
       )}
       {d.unmatched_sell_symbols && d.unmatched_sell_symbols.length > 0 && (
         <div className="warn-banner">
-          {d.unmatched_sell_symbols.join(', ')} {d.unmatched_sell_symbols.length > 1 ? 'were' : 'was'} sold with
-          no matching buy in the tradebook ({inrFull(d.unmatched_sell_value)} of proceeds) — likely an IPO
-          allotment, bonus, or a buy from before the tradebook window. Its cost basis is unknown, so this is
-          excluded from Realized P&amp;L rather than counted as pure profit.{' '}
-          {client.managed ? 'Your manager can add the acquisition cost to include it.' : 'Add the acquisition cost below to include it.'}
-          {!client.managed && <OpeningTradeFixer client={client} symbols={d.unmatched_sell_symbols} onChanged={onChanged} />}
+          {d.unmatched_sell_symbols.length} {d.unmatched_sell_symbols.length > 1 ? 'stocks were' : 'stock was'} sold with
+          no matching buy ({inrFull(d.unmatched_sell_value)} of proceeds) and {d.unmatched_sell_symbols.length > 1 ? 'are' : 'is'} left
+          out of Realized P&amp;L.{' '}
+          <button type="button" className="link-btn" onClick={() => onPick('ipos')}>See IPOs and missing buy prices</button>
         </div>
       )}
-      <ManualTradesPanel client={client} onChanged={onChanged} />
+      {!!d.intraday_realized_pnl && (
+        <p className="sub" style={{ marginTop: 10 }}>
+          Same-day trades are not in these totals.{' '}
+          <button type="button" className="link-btn" onClick={() => onPick('intraday')}>See Intraday</button>
+        </p>
+      )}
     </div>
   )
 }
@@ -517,8 +587,8 @@ const PLAYBOOK_STOCK_COLUMNS = [
 const PLAYBOOK_PAGE_SIZE = 10
 
 function Playbook({ client, reload }) {
-  // The whole playbook, then the same by-stock view sliced by how long trades were held:
-  // intraday (same-day) and within a week — each in the identical pattern.
+  // The whole playbook, then the same by-stock view for trades held within a week.
+  // Same-day trades have their own Intraday section.
   return (
     <div>
       <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8 }}>
@@ -530,10 +600,6 @@ function Playbook({ client, reload }) {
       </div>
       <PlaybookByStockTable client={client} reload={reload}
         intro="Closed round trips, merged stock-wise — weighted-average buy/sell price and total P&L. Click a stock for its individual lots. Click a column to sort." />
-      <h3 style={{ margin: '30px 0 4px' }}>Intraday</h3>
-      <PlaybookByStockTable client={client} reload={reload} intraday
-        intro="Stocks bought & sold the same day, merged stock-wise (speculative per Section 43(5))."
-        emptyMsg="No intraday (same-day) trades." />
       <h3 style={{ margin: '30px 0 4px' }}>Within a week</h3>
       <PlaybookByStockTable client={client} reload={reload} minDays={1} maxDays={7}
         intro="Positions held 1–7 days, merged stock-wise."
@@ -542,6 +608,7 @@ function Playbook({ client, reload }) {
   )
 }
 
+// The lots window only has delivery lots, so intraday rows don't open it.
 function PlaybookByStockTable({ client, reload, minDays, maxDays, intraday, intro, emptyMsg }) {
   const [sort, setSort] = useState({ key: 'total_pnl', dir: 'desc' })
   const [page, setPage] = useState(0)
@@ -589,8 +656,8 @@ function PlaybookByStockTable({ client, reload, minDays, maxDays, intraday, intr
             </thead>
             <tbody>
               {paged.map((r) => (
-                <tr key={r.symbol} className="click" onClick={() => setOpenSymbol(r.symbol)}>
-                  <td style={{ fontWeight: 600, color: 'var(--accent-ink)' }}>{r.symbol}</td>
+                <tr key={r.symbol} className={intraday ? '' : 'click'} onClick={intraday ? undefined : () => setOpenSymbol(r.symbol)}>
+                  <td style={{ fontWeight: 600, color: intraday ? undefined : 'var(--accent-ink)' }}>{r.symbol}</td>
                   <td className="r tnum">{r.trades_count}</td>
                   <td className="r tnum">{r.total_qty}</td>
                   <td className="r tnum">{r.avg_buy_price}</td>
@@ -1113,5 +1180,7 @@ const HoldingsSection = React.memo(Holdings)
 const AllocationSection = React.memo(Allocation)
 const PerformanceSection = React.memo(Performance)
 const TradeAnalyticsSection = React.memo(TradeAnalytics)
+const IntradaySection = React.memo(Intraday)
+const IposSection = React.memo(Ipos)
 const DividendsSection = React.memo(Dividends)
 const PlaybookSection = React.memo(Playbook)

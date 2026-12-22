@@ -111,7 +111,7 @@ const BRAND = <div className="brand">Katha<span>·</span>AI</div>
 function SignOut() {
   return (
     <button onClick={logout} title="Sign out" style={{
-      background: 'none', border: '1px solid var(--border, #ddd)', borderRadius: 8,
+      background: 'none', color: 'inherit', border: '1px solid var(--line-strong)', borderRadius: 8,
       padding: '4px 10px', cursor: 'pointer', fontSize: 12, marginLeft: 8,
     }}>Sign out</button>
   )
