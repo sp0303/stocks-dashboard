@@ -271,6 +271,7 @@ export const api = {
     req(`/api/clients/${clientId}/dividends/suggestions${symbol ? `?symbol=${symbol}` : ''}`).then((r) => r.data),
   trades: (clientId, { tag } = {}) =>
     req(`/api/clients/${clientId}/trades${tag ? `?tag=${tag}` : ''}`).then((r) => r),
+  tradeSpan: (clientId) => req(`/api/clients/${clientId}/trades?limit=0`).then((r) => r.meta),
   tags: (clientId) => req(`/api/clients/${clientId}/tags`).then((r) => r.data),
   createTag: (clientId, body) =>
     req(`/api/clients/${clientId}/tags`, {

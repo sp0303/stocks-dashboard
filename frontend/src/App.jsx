@@ -1,5 +1,5 @@
 import React, { useEffect, useState, lazy, Suspense } from 'react'
-import { api, getToken, getAuth, logout } from './api.js'
+import { api, getToken, getAuth, setAuth, logout } from './api.js'
 import { Loading, ErrorBox, useAsync } from './components/common.jsx'
 import Login from './components/Login.jsx'
 // Persona screens load on demand so the initial dashboard chunk stays small.
@@ -117,10 +117,20 @@ function SignOut() {
   )
 }
 
-// A self-serve investor (Google sign-up) sees only their own book: upload, analytics, Katha AI.
+// A client's landing page: only their own book. client.managed = their manager keeps it, so they
+// view it, ask Katha and upload their own tradebook; a self-serve book is fully theirs.
 function InvestorHome({ auth }) {
-  const client = auth.client
+  const [client, setClient] = useState(auth.client)
+  // The stored sign-in can be older than the link to a manager, so confirm it once per load.
+  useEffect(() => {
+    api.me().then((me) => {
+      if (!me.client) return
+      setAuth({ ...auth, client: me.client })
+      setClient((c) => (c && c.id === me.client.id && c.managed === me.client.managed && c.name === me.client.name && c.client_code === me.client.client_code ? c : me.client))
+    }).catch(() => { /* 401 already returns to the sign-in page */ })
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
   if (!client) { logout(); return null }
+  if (client.managed == null) return <Loading what="your portfolio" />
   return (
     <div>
       <div className="topbar">

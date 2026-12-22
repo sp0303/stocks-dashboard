@@ -151,7 +151,7 @@ function Members({ managers, onChanged }) {
         <input placeholder="Search name or email" value={q} onChange={(e) => setQ(e.target.value)} style={{ maxWidth: 240 }} />
       </div>
       <p className="sub" style={{ margin: '4px 0 10px', fontSize: 12 }}>
-        People who signed in with Google. New sign-ups are investors with their own book; assign one to a manager to let that manager see it.
+        People who signed in with Google. New sign-ups are investors with their own book; assign one to a manager to let that manager see it. A client whose manager added their Gmail opens that manager's portfolio instead; only the manager can change that link.
       </p>
       {err && <div className="err" style={{ margin: '8px 0', color: 'var(--down)' }}>⚠ {err}</div>}
       {ms.loading ? <Loading what="members" /> : ms.error ? <ErrorBox error={ms.error} /> : rows.length === 0 ? (

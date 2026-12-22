@@ -23,6 +23,7 @@ class ClientCreate(BaseModel):
     client_code: str | None = None   # Zerodha Client ID (e.g. QPJ806)
     email: str | None = None
     phone: str | None = None
+    login_email: str | None = None   # the Gmail the client signs in with
 
 
 class ClientUpdate(BaseModel):
@@ -31,6 +32,7 @@ class ClientUpdate(BaseModel):
     phone: str | None = None
     client_code: str | None = None
     status: str | None = None
+    login_email: str | None = None   # '' removes the client's login
 
 
 class TagCreate(BaseModel):

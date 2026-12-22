@@ -17,7 +17,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from app.config import settings
-from app.services import auth
+from app.services import auth, client_login
 from app.store import get_store
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -98,23 +98,15 @@ async def _session_for(m: dict) -> dict:
             raise HTTPException(403, "account disabled")
         tok = auth.make_token({"role": "manager", "manager_id": mgr["id"], "member_id": m["id"]})
         return {"token": tok, "role": "manager", "manager": _manager_public(mgr), "member": _member_public(m)}
-    client = await store.get_client(m.get("client_id")) if m.get("client_id") else None
-    if not client:  # first sign-in, or their book was deleted: give them a fresh empty book
-        client = await store.create_client({
-            "name": m.get("name") or m["email"], "email": m["email"], "client_code": None,
-            "portfolio_manager_id": None, "member_id": m["id"], "self_serve": True,
-            "status": "ACTIVE", "onboarded_at": _now(), "created_at": _now(),
-        })
-        m = await store.update_member(m["id"], {"client_id": client["id"]}) or m
+    m, client = await client_login.book_for(store, m)
     tok = auth.make_token({"role": "investor", "client_id": client["id"], "member_id": m["id"]})
-    return {"token": tok, "role": "investor", "member": _member_public(m),
-            "client": {"id": client["id"], "name": client.get("name")}}
+    return {"token": tok, "role": "investor", "member": _member_public(m), "client": client_login.public(client)}
 
 
 @router.post("/google")
 async def google_login(body: GoogleBody):
-    """Sign in, or sign up on first visit. New people get the investor role and their own
-    empty book. An email that already belongs to a manager links to that manager; an email
+    """Sign in, or sign up on first visit. New people get the investor role and open
+    the book a manager linked to their Gmail, else their own empty book. An email that already belongs to a manager links to that manager; an email
     in ADMIN_EMAILS becomes super admin."""
     claims = await run_in_threadpool(auth.verify_google_credential, body.credential)
     store = get_store()
@@ -149,7 +141,7 @@ async def me(ident: auth.Identity = Depends(auth.get_identity)):
         if not c:
             raise HTTPException(401, "session invalid")
         return {"data": {"role": "investor", "member": member,
-                         "client": {"id": c["id"], "name": c.get("name")}}}
+                         "client": client_login.public(c)}}
     m = await get_store().get_manager(ident.manager_id)
     if not m:
         raise HTTPException(401, "session invalid")

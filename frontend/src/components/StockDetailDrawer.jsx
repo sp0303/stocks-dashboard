@@ -70,7 +70,7 @@ export default function StockDetailDrawer({ symbol, row, onClose, onUpdate }) {
               placeholder="Longer notes for your own reference — thesis, catalysts, things to revisit…"
               value={row?.remarks || ''}
               rows={10}
-              onSave={(remarks) => onUpdate?.({ remarks })}
+              onSave={onUpdate && ((remarks) => onUpdate({ remarks }))}
             />
           )}
           {tab === 'risks' && (
@@ -79,7 +79,7 @@ export default function StockDetailDrawer({ symbol, row, onClose, onUpdate }) {
               placeholder="What could go wrong — keep it short…"
               value={row?.risks || ''}
               rows={3}
-              onSave={(risks) => onUpdate?.({ risks })}
+              onSave={onUpdate && ((risks) => onUpdate({ risks }))}
             />
           )}
         </div>
@@ -227,6 +227,7 @@ function NoteTab({ label, placeholder, value, rows, onSave }) {
   const [text, setText] = useState(value)
   const [saved, setSaved] = useState(true)
 
+  if (!onSave) return <p style={{ whiteSpace: 'pre-wrap' }}>{value || <span className="sub">Nothing noted yet.</span>}</p>
   return (
     <div>
       <textarea className="drawer-note" placeholder={placeholder} rows={rows} value={text}

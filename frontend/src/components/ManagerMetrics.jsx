@@ -5,7 +5,7 @@ import {
 import { api, inr, inrFull, pct } from '../api.js'
 import { Stat, Loading, ErrorBox, useAsync, PALETTE } from './common.jsx'
 
-export default function ManagerMetrics({ managerId, reload, onOpenClient, onEditClient, onToggleStatus, onDeleteClient }) {
+export default function ManagerMetrics({ managerId, reload, logins, onOpenClient, onEditClient, onToggleStatus, onDeleteClient }) {
   const m = useAsync(() => api.managerMetrics(managerId), [managerId, reload])
   if (m.loading) return <Loading what="book metrics" />
   if (m.error) return <ErrorBox error={m.error} />
@@ -25,6 +25,7 @@ export default function ManagerMetrics({ managerId, reload, onOpenClient, onEdit
                 <tr>
                   <th>Client</th>
                   <th className="mono" style={{ fontSize: 11 }}>Code</th>
+                  <th>Client sign-in</th>
                   <th className="r">Trades</th>
                   <th style={{ textAlign: 'center' }}>Actions</th>
                 </tr>
@@ -34,6 +35,7 @@ export default function ManagerMetrics({ managerId, reload, onOpenClient, onEdit
                   <tr key={c.id}>
                     <td style={{ fontWeight: 600, cursor: 'pointer', color: 'var(--accent-ink)' }} onClick={() => onOpenClient && onOpenClient(c)}>{c.name}</td>
                     <td className="mono">{c.client_code || '—'}</td>
+                    <td><ClientSignIn client={logins?.[c.id]} onAdd={onEditClient && (() => onEditClient(c))} /></td>
                     <td className="r tnum">{c.trade_count || 0}</td>
                     <td style={{ textAlign: 'center', display: 'flex', gap: 12, justifyContent: 'center', alignItems: 'center' }}>
                       {onEditClient && (
@@ -77,6 +79,7 @@ export default function ManagerMetrics({ managerId, reload, onOpenClient, onEdit
               <tr>
                 <th>Client</th>
                 <th className="mono" style={{ fontSize: 11 }}>Code</th>
+                <th>Client sign-in</th>
                 <th className="r">Trades</th>
                 <th className="r" title="Real investment: the most of this client's own money ever tied up at once. Reinvested profit is not counted again.">Capital deployed</th>
                 <th className="r" title="Cost basis of the holdings this client still owns.">Current invested</th>
@@ -91,6 +94,7 @@ export default function ManagerMetrics({ managerId, reload, onOpenClient, onEdit
                 <tr key={c.id}>
                   <td style={{ fontWeight: 600, cursor: 'pointer', color: 'var(--accent-ink)' }} data-client-id={c.id} onClick={() => onOpenClient && onOpenClient(c)}>{c.name}</td>
                   <td className="mono">{c.client_code || '—'}</td>
+                  <td><ClientSignIn client={logins?.[c.id]} onAdd={onEditClient && (() => onEditClient(c))} /></td>
                   <td className="r tnum">{c.trade_count || 0}</td>
                   <td className="r tnum">{inrFull(c.peak_capital)}</td>
                   <td className="r tnum">{inrFull(c.invested)}</td>
@@ -122,6 +126,23 @@ export default function ManagerMetrics({ managerId, reload, onOpenClient, onEdit
         </div>
       )}
       <ManagerPerformance managerId={managerId} reload={reload} />
+    </div>
+  )
+}
+
+// The Gmail this client signs in with and when they last did.
+function ClientSignIn({ client: c, onAdd }) {
+  if (!c) return <span className="sub">…</span>
+  if (c.self_serve) return <span className="sub">Own sign-up</span>
+  if (!c.login_email) {
+    return onAdd ? <button className="btn ghost" style={{ padding: '3px 9px', fontSize: 12 }} onClick={onAdd}>Add Gmail</button> : '—'
+  }
+  return (
+    <div style={{ fontSize: 12 }}>
+      <div>{c.login_email}</div>
+      <div className="sub" style={{ margin: 0, fontSize: 11 }}>
+        {c.login_last_at ? `Last signed in ${new Date(c.login_last_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}` : 'Not signed in yet'}
+      </div>
     </div>
   )
 }

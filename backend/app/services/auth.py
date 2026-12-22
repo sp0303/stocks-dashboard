@@ -1,8 +1,9 @@
 """Password + Google sign-in auth and session tokens.
 
-Two roles:
+Three roles:
   * admin   — the Super Admin. One password (settings.admin_password / ADMIN_PASSWORD).
   * manager — logs in with email + password; scoped to their own clients only.
+  * investor — a client, Google sign-in only; scoped to one book (see client_login.py).
 
 Passwords are stored as salted PBKDF2 hashes (stdlib — no external dependency). Sessions are
 stateless HMAC-signed tokens (also stdlib): `<base64url(payload)>.<hex hmac>`, carrying the
@@ -24,7 +25,7 @@ import secrets
 import time
 from dataclasses import dataclass
 
-from fastapi import Depends, Header, HTTPException
+from fastapi import Depends, Header, HTTPException, Request
 
 from app.config import settings
 
@@ -86,6 +87,7 @@ class Identity:
     manager_id: str | None = None
     client_id: str | None = None    # investor: their own book
     member_id: str | None = None    # set for Google sign-ins
+    view_only: bool = False         # client of a manager: may look, ask Katha and upload, not change
 
 
 ROLES = ("admin", "manager", "investor")
@@ -102,6 +104,9 @@ async def get_identity(authorization: str = Header(default="")) -> Identity:
         from app.store import get_store
         m = await get_store().get_member(body["member_id"])
         if not m or m.get("status") == "DISABLED" or (m.get("role") or "investor") != body["role"]:
+            raise HTTPException(401, "session ended; please sign in again")
+        # the manager moved or removed this person's login: the old session must not keep the book
+        if body["role"] == "investor" and body.get("client_id") != m.get("client_id"):
             raise HTTPException(401, "session ended; please sign in again")
     elif body["role"] == "investor":
         raise HTTPException(401, "not authenticated")
@@ -156,16 +161,34 @@ def require_manager_scope(manager_id: str, ident: Identity = Depends(get_identit
     raise HTTPException(403, "you can only access your own book")
 
 
-async def require_client_access(client_id: str, ident: Identity = Depends(get_identity)) -> Identity:
+def _managed_client_may(method: str, path: str, client_id: str) -> bool:
+    """Everything a manager's client may call on their own book. Anything not listed is refused,
+    so a new write endpoint is closed to them until it is added here."""
+    base = f"/api/clients/{client_id}/"
+    if method in ("GET", "HEAD"):
+        return not path.startswith(base + "broker/")   # the broker connection is the manager's
+    return method == "POST" and (path == base + "tradebooks" or path.startswith(base + "ai/"))
+
+
+async def require_client_access(client_id: str, request: Request,
+                                ident: Identity = Depends(get_identity)) -> Identity:
     """Path has {client_id}: admin sees any, a manager only clients they own, an investor only
-    their own book."""
+    their own book. On a book a manager keeps, the client may view, ask Katha and upload."""
+    from app.store import get_store
     if ident.role == "admin":
         return ident
     if ident.role == "investor":
-        if ident.client_id and ident.client_id == client_id:
-            return ident
-        raise HTTPException(403, "you can only access your own portfolio")
-    from app.store import get_store
+        if not ident.client_id or ident.client_id != client_id:
+            raise HTTPException(403, "you can only access your own portfolio")
+        if request.method in ("GET", "HEAD") and "/broker/" not in request.url.path:
+            return ident                       # the common case costs no extra lookup
+        book = await get_store().get_client(client_id)
+        if not book:
+            raise HTTPException(404, "client not found")
+        ident.view_only = not book.get("self_serve")
+        if ident.view_only and not _managed_client_may(request.method, request.url.path, client_id):
+            raise HTTPException(403, "your manager keeps this portfolio; ask them to make this change")
+        return ident
     client = await get_store().get_client(client_id)
     if not client or client.get("portfolio_manager_id") != ident.manager_id:
         raise HTTPException(403, "you can only access your own clients")

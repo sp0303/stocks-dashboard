@@ -147,6 +147,9 @@ async def update_member(member_id: str, body: MemberPatch, ident: auth.Identity 
     if body.manager_id is not None or body.unassign:
         if not m.get("client_id"):
             raise HTTPException(400, "this member has no portfolio yet (they must sign in once)")
+        if body.unassign and not (await store.get_client(m["client_id"]) or {}).get("self_serve"):
+            raise HTTPException(409, "this person signs in to a manager's client. To end that, the "
+                                     "manager removes the Gmail from the client.")
         if body.manager_id and not await store.get_manager(body.manager_id):
             raise HTTPException(404, "manager not found")
         await store.update_client(m["client_id"], {"portfolio_manager_id": None if body.unassign else body.manager_id})

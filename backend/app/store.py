@@ -11,6 +11,7 @@ on the fly, not persisted (Phase-1 simplicity).
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import asyncio
 import json
 import os
@@ -120,6 +121,7 @@ class BaseStore:
     async def list_clients(self, manager_id: str | None = None) -> list[dict]: ...
     async def get_client(self, cid: str) -> dict | None: ...
     async def get_client_by_code(self, code: str) -> dict | None: ...
+    async def find_client_by_login(self, key: str) -> dict | None: ...
     async def create_client(self, doc: dict) -> dict: ...
     async def update_client(self, cid: str, patch: dict) -> dict | None: ...
     async def delete_client(self, cid: str) -> bool: ...
@@ -351,6 +353,9 @@ class JsonStore(BaseStore):
 
     async def get_client_by_code(self, code):
         return next((c for c in self._db["clients"] if c.get("client_code") == code), None)
+
+    async def find_client_by_login(self, key):
+        return next((c for c in self._db["clients"] if key and c.get("login_email_key") == key), None)
 
     async def create_client(self, doc):
         doc["id"] = doc.get("id") or _new_id()
@@ -862,6 +867,18 @@ class JsonStore(BaseStore):
 # --------------------------------------------------------------------------- #
 # Mongo backend
 # --------------------------------------------------------------------------- #
+@contextmanager
+def _login_unique():
+    """Two managers saving one Gmail at the same moment: the index lets only one through."""
+    from pymongo.errors import DuplicateKeyError
+
+    from app.services.client_login import LoginTaken
+    try:
+        yield
+    except DuplicateKeyError as e:
+        raise LoginTaken from e
+
+
 class MongoStore(BaseStore):
     def __init__(self, url: str, dbname: str):
         self.url = url
@@ -878,6 +895,12 @@ class MongoStore(BaseStore):
             [("client_id", 1), ("fingerprint", 1)], unique=True
         )
         await self.db.clients.create_index("client_code")
+        await self.db.clients.create_index("id")  # looked up on most client requests
+        await self.db.clients.create_index("portfolio_manager_id")
+        # one Gmail opens one book; clients without a login are left out of the index
+        await self.db.clients.create_index(
+            "login_email_key", unique=True,
+            partialFilterExpression={"login_email_key": {"$type": "string"}})
         await self.db.members.create_index("email")
         await self.db.members.create_index("google_sub")
         await self.db.members.create_index("id")  # looked up on every member request
@@ -973,13 +996,18 @@ class MongoStore(BaseStore):
     async def get_client_by_code(self, code):
         return self._clean(await self.db.clients.find_one({"client_code": code}))
 
+    async def find_client_by_login(self, key):
+        return self._clean(await self.db.clients.find_one({"login_email_key": key})) if key else None
+
     async def create_client(self, doc):
         doc["id"] = doc.get("id") or _new_id()
-        await self.db.clients.insert_one(dict(doc))
+        with _login_unique():
+            await self.db.clients.insert_one(dict(doc))
         return self._clean(doc)
 
     async def update_client(self, cid, patch):
-        await self.db.clients.update_one({"id": cid}, {"$set": patch})
+        with _login_unique():
+            await self.db.clients.update_one({"id": cid}, {"$set": patch})
         return await self.get_client(cid)
 
     async def delete_client(self, cid):

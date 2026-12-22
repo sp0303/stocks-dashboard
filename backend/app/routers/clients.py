@@ -12,7 +12,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.models.schemas import ClientCreate, ClientUpdate
 from app.routers.portfolio import _actions_for, cached_performance_series
-from app.services import analytics, auth, ingestion
+from app.services import analytics, auth, client_login, ingestion
 from app.services.engine import compute_round_trips, split_intraday
 from app.store import get_store
 
@@ -42,9 +42,8 @@ async def _delivery_trades(client_id: str) -> list[dict]:
 async def list_clients(manager_id: str, _: auth.Identity = Depends(auth.require_manager_scope)):
     store = get_store()
     clients = await store.list_clients(manager_id)
-    for c in clients:
-        c["trade_count"] = await store.count_trades(c["id"])
-    return {"data": clients}
+    counts = await asyncio.gather(*(store.count_trades(c["id"]) for c in clients))
+    return {"data": [{**c, "trade_count": n} for c, n in zip(clients, counts)]}
 
 
 @router.get("/managers/{manager_id}/metrics")
@@ -390,9 +389,8 @@ async def list_all_clients(ident: auth.Identity = Depends(auth.get_identity)):
         clients = [c] if c else []
     else:
         clients = await store.list_clients(None if ident.role == "admin" else ident.manager_id)
-    for c in clients:
-        c["trade_count"] = await store.count_trades(c["id"])
-    return {"data": clients}
+    counts = await asyncio.gather(*(store.count_trades(c["id"]) for c in clients))
+    return {"data": [{**c, "trade_count": n} for c, n in zip(clients, counts)]}
 
 
 @router.post("/clients")
@@ -403,12 +401,19 @@ async def create_client(body: ClientCreate, ident: auth.Identity = Depends(auth.
     if not await store.get_manager(body.portfolio_manager_id):
         raise HTTPException(404, "portfolio manager not found")
     doc = {
-        **body.model_dump(),
+        **body.model_dump(exclude={"login_email"}),
+        **(await client_login.check(store, body.login_email) if body.login_email else {}),
         "status": "ACTIVE",
         "onboarded_at": _now(),
         "created_at": _now(),
     }
-    return {"data": await store.create_client(doc)}
+    try:
+        created = await store.create_client(doc)
+    except client_login.LoginTaken:
+        raise HTTPException(409, client_login.TAKEN)
+    if created.get("login_email_key"):
+        await client_login.revoke(store, created["id"], body.login_email)
+    return {"data": created}
 
 
 @router.get("/clients/{client_id}")
@@ -422,12 +427,30 @@ async def get_client(client_id: str, _: auth.Identity = Depends(auth.require_cli
 
 
 @router.patch("/clients/{client_id}")
-async def update_client(client_id: str, body: ClientUpdate, _: auth.Identity = Depends(auth.require_client_access)):
+async def update_client(client_id: str, body: ClientUpdate, ident: auth.Identity = Depends(auth.require_client_access)):
     store = get_store()
     patch = {k: v for k, v in body.model_dump().items() if v is not None}
-    updated = await store.update_client(client_id, patch)
+    login = patch.pop("login_email", None)
+    relinked = False
+    if login is not None:
+        if ident.role == "investor":
+            raise HTTPException(403, "only your manager can change the login of a portfolio")
+        client = await store.get_client(client_id)
+        if not client:
+            raise HTTPException(404, "client not found")
+        # compare as typed-and-normalised, so saving the form unchanged signs nobody out
+        relinked = (login.strip() or None) != client.get("login_email") and (
+            not client_login.email_key(login) or client_login.email_key(login) != client.get("login_email_key"))
+        if relinked:
+            patch.update(await client_login.check(store, login, client))
+    try:
+        updated = await store.update_client(client_id, patch) if patch else await store.get_client(client_id)
+    except client_login.LoginTaken:
+        raise HTTPException(409, client_login.TAKEN)
     if not updated:
         raise HTTPException(404, "client not found")
+    if relinked:  # whoever could open this book until now is signed out at once
+        await client_login.revoke(store, client_id, login)
     return {"data": updated}
 
 
@@ -438,6 +461,7 @@ async def delete_client(client_id: str, _: auth.Identity = Depends(auth.require_
         raise HTTPException(404, "client not found")
     # cascades trades + uploads + watchlist in the store
     await store.delete_client(client_id)
+    await client_login.revoke(store, client_id)
     return {"data": {"deleted": client_id}}
 
 
@@ -445,18 +469,19 @@ async def delete_client(client_id: str, _: auth.Identity = Depends(auth.require_
 async def upload_tradebook(client_id: str, file: UploadFile = File(...),
                            force: bool = Query(False, description="re-import a file already uploaded; trades are still deduped"),
                            dry_run: bool = Query(False, description="check and describe the file; write nothing"),
-                           _: auth.Identity = Depends(auth.require_client_access)):
+                           ident: auth.Identity = Depends(auth.require_client_access)):
     store = get_store()
     client = await store.get_client(client_id)
     if not client:
         raise HTTPException(404, "client not found")
-    result = await _import_tradebook(store, client, await file.read(), file.filename, force, dry_run)
+    result = await _import_tradebook(store, client, await file.read(), file.filename, force, dry_run, ident)
     result["client"] = {"id": client_id, "name": client.get("name"), "client_code": client.get("client_code")}
     return {"data": result}
 
 
 async def _import_tradebook(store, client: dict, content: bytes, file_name: str | None,
-                            force: bool, dry_run: bool = False) -> dict:
+                            force: bool, dry_run: bool = False,
+                            ident: auth.Identity | None = None) -> dict:
     """Import one tradebook into one client. Every account guard lives here, so the
     per-client upload and the manager's auto-routed upload enforce the same rules."""
     import io
@@ -477,6 +502,13 @@ async def _import_tradebook(store, client: dict, content: bytes, file_name: str 
     stored_code = (client.get("client_code") or "").strip().upper()
     file_code = (parsed.file_client_id or "").strip().upper()
     if stored_code and file_code and file_code != stored_code:
+        if ident and ident.role == "investor":
+            raise HTTPException(
+                422,
+                f"this tradebook is for account {file_code}, but your portfolio here is account "
+                f"{stored_code}. Upload the tradebook of account {stored_code}."
+                + (" If that code is wrong, ask your manager to correct it." if ident.view_only else ""),
+            )
         raise HTTPException(
             422,
             f"this tradebook is for account {file_code}, but this client's account is "
@@ -489,10 +521,25 @@ async def _import_tradebook(store, client: dict, content: bytes, file_name: str 
             f"this file does not show which account it is for, so it cannot be checked "
             f"against {stored_code}. Upload the broker's original export.",
         )
+    # A manager's client uploading to a book with no code yet: nothing ties the file to them but
+    # the holder's name, so it must match. Otherwise the book would adopt a stranger's account.
+    if ident and ident.view_only and not stored_code and not (
+            _name_key(parsed.file_client_name) and _name_key(parsed.file_client_name) == _name_key(client.get("name"))):
+        raise HTTPException(
+            422,
+            "we could not confirm this tradebook is yours. Ask your manager to add your broker "
+            "client code to your portfolio, then upload it again.",
+        )
     # A client without a code yet would adopt the file's code: refuse if another client owns it.
     if file_code and not stored_code:
         owner = next((c for c in await store.list_clients()
                       if c["id"] != client_id and (c.get("client_code") or "").strip().upper() == file_code), None)
+        if owner and ident and ident.role == "investor":  # never name another client to a client
+            raise HTTPException(
+                422,
+                f"account {file_code} already has a portfolio here. If it is yours, ask your "
+                f"manager to add your Gmail to it, then sign in again.",
+            )
         if owner:
             raise HTTPException(
                 422,

@@ -24,7 +24,7 @@ from app.config import settings
 from app.routers import ai as client_ai
 from app.routers import ai_manager
 from app.services import ai_quota, gemini
-from app.services.auth import require_client_access, require_manager_scope
+from app.services.auth import Identity, require_client_access, require_manager_scope
 from app.store import get_store
 
 manager_router = APIRouter(prefix="/api/managers/{manager_id}/ai/live", tags=["ai"],
@@ -98,8 +98,10 @@ async def manager_tool(manager_id: str, body: ToolCall):
 
 
 @client_router.post("/session")
-async def client_session(client_id: str):
-    return await _session("client", client_id, CLIENT_VOICE_SYSTEM, _voice_decls(client_ai._tools(client_id)))
+async def client_session(client_id: str, ident: Identity = Depends(require_client_access)):
+    system = CLIENT_VOICE_SYSTEM + (client_ai.VIEW_ONLY_RULE if ident.view_only else "")
+    return await _session("client", client_id, system,
+                          _voice_decls(client_ai._tools(client_id, can_write=not ident.view_only)))
 
 
 @client_router.post("/session/{session_id}/end")
@@ -108,11 +110,11 @@ async def client_session_end(client_id: str, session_id: str):
 
 
 @client_router.post("/tool")
-async def client_tool(client_id: str, body: ToolCall):
+async def client_tool(client_id: str, body: ToolCall, ident: Identity = Depends(require_client_access)):
     if not gemini.enabled():
         raise HTTPException(503, "Katha AI is not configured")
     proposals: list[dict] = []
-    runners = {d["name"]: run for d, run in client_ai._tools(client_id, proposals)}
+    runners = {d["name"]: run for d, run in client_ai._tools(client_id, proposals, not ident.view_only)}
     if body.name not in runners:
         raise HTTPException(400, "unknown tool")
     out = await gemini.run_tool(runners, body.name, body.args)

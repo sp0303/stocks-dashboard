@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react'
+import React, { useState, useRef, useEffect, useCallback } from 'react'
 import {
   PieChart, Pie, Cell, Sector, ResponsiveContainer, Tooltip, LineChart, Line, XAxis, YAxis, CartesianGrid, ReferenceLine,
   BarChart, Bar, Area, ComposedChart, Legend,
@@ -59,13 +59,22 @@ function SubNav({ sections, sectionRefs, activeSection }) {
 
 export default function ClientDashboard({ client }) {
   const [reload, setReload] = useState(0)
+  // One stable callback: an inline one changes on every scroll and re-renders the memoised sections.
+  const bump = useCallback(() => setReload((n) => n + 1), [])
   const [symbol, setSymbol] = useState(null) // drilled into a single stock
   const [searchHoldings, setSearchHoldings] = useState('')
   const [activeSection, setActiveSection] = useState('upload')
   const sectionRefs = useRef({})
   const observerRef = useRef(null)
+  const span = useAsync(() => api.tradeSpan(client.id), [client.id, reload])
+  // A client's own screen before the first tradebook: only the upload box, not a page of "no trades".
+  // With no broker code yet the book is probably empty, so wait for the (tiny) count before loading sections.
+  const own = client.managed != null
+  const hadTrades = useRef(false)
+  if (span.data) hadTrades.current = span.data.total > 0
+  const empty = own && !hadTrades.current && (!!span.data || (!client.client_code && !span.error))
 
-  const sections = [
+  const sections = empty ? [] : [
     { key: 'upload', label: 'Upload' },
     { key: 'overview', label: 'Overview' },
     { key: 'holdings', label: 'Holdings' },
@@ -101,7 +110,7 @@ export default function ClientDashboard({ client }) {
 
     observerRef.current = observer
     return () => observer.disconnect()
-  }, [])
+  }, [empty])
 
   if (symbol) {
     return <StockAnalysis client={client} symbol={symbol} onBack={() => setSymbol(null)} />
@@ -114,22 +123,25 @@ export default function ClientDashboard({ client }) {
       <div style={{ position: 'sticky', top: 0, background: 'var(--bg)', zIndex: 10, borderBottom: '1px solid var(--line)' }}>
         <div style={{ padding: '0.55rem 1.5rem 0.35rem' }}>
           <h1 style={{ margin: 0, fontSize: '1.2rem', lineHeight: 1.2 }}>{client.name}</h1>
-          <p className="sub mono" style={{ margin: '0.1rem 0 0 0', fontSize: '0.78rem' }}>{client.client_code || 'no broker code'}</p>
+          <p className="sub mono" style={{ margin: '0.1rem 0 0 0', fontSize: '0.78rem' }}>{client.client_code || (own ? '' : 'no broker code')}</p>
         </div>
-        <SubNav sections={sections} sectionRefs={sectionRefs} activeSection={activeSection} />
+        {!empty && <SubNav sections={sections} sectionRefs={sectionRefs} activeSection={activeSection} />}
       </div>
 
       {/* UNIFIED SCROLLABLE DASHBOARD — full width with modest side gutters */}
       <div style={{ maxWidth: '1760px', margin: '0 auto', padding: '1rem 1.5rem' }}>
-        <AISummaryCard client={client} reload={reload} />
+        {empty
+          ? span.data && <p className="sub" style={{ margin: '0 0 12px' }}>Welcome. Upload your broker's tradebook and your portfolio appears here.</p>
+          : <AISummaryCard client={client} reload={reload} />}
 
         {/* ALL SECTIONS VISIBLE - NO TABS */}
         <Section sectionKey="upload" title="Upload Tradebook" sectionRef={(el) => (sectionRefs.current.upload = el)}>
-          <UploadBar client={client} onDone={() => setReload((n) => n + 1)} />
+          <UploadBar client={client} span={span} onDone={bump} />
         </Section>
 
+        {!empty && <>
         <Section sectionKey="overview" title="Overview" sectionRef={(el) => (sectionRefs.current.overview = el)}>
-          <OverviewSection client={client} reload={reload} onChanged={() => setReload((n) => n + 1)} />
+          <OverviewSection client={client} reload={reload} onChanged={bump} />
         </Section>
 
         <Section sectionKey="holdings" title="Holdings" sectionRef={(el) => (sectionRefs.current.holdings = el)}>
@@ -161,8 +173,9 @@ export default function ClientDashboard({ client }) {
         </Section>
 
         <Section sectionKey="watchlist" sectionRef={(el) => (sectionRefs.current.watchlist = el)}>
-          <Watchlist scope="clients" id={client.id} title="Client watchlist" />
+          <Watchlist scope="clients" id={client.id} title={own ? 'Watchlist' : 'Client watchlist'} readOnly={client.managed} own={own} />
         </Section>
+        </>}
 
       </div>
     </div>
@@ -247,7 +260,7 @@ function UploadHistory({ client, reload, onChanged }) {
                     <td className="tnum">{x.imported_count}</td>
                     <td className="tnum">{x.duplicate_count}</td>
                     <td className="tnum" title={x.trade_count == null ? 'Older upload: trades not linked to this file' : ''}>{deleted ? `deleted ${fmt(x.deleted_at)}` : x.trade_count == null ? 'not linked' : x.trade_count}</td>
-                    <td>{!deleted && (
+                    <td>{!deleted && !client.managed && (
                       <button className="btn ghost" disabled={busyId === x.id} onClick={() => remove(x)} style={{ color: 'var(--down)' }}>
                         {busyId === x.id ? 'Deleting…' : 'Delete'}
                       </button>
@@ -264,17 +277,15 @@ function UploadHistory({ client, reload, onChanged }) {
   )
 }
 
-function UploadBar({ client, onDone }) {
+function UploadBar({ client, span, onDone }) {
   const inputRef = useRef()
   const [msg, setMsg] = useState(null)
   const [busy, setBusy] = useState(false)
-  const [mode, setMode] = useState('kite') // 'kite' or 'manual'
+  const [mode, setMode] = useState(client.managed == null ? 'kite' : 'manual') // clients start at the file upload
   const [kiteApiKey, setKiteApiKey] = useState('')
   const [kiteAccessToken, setKiteAccessToken] = useState('')
   const [reloadAccounts, setReloadAccounts] = useState(0)
   const [hist, setHist] = useState(0)
-  const t = useAsync(() => api.trades(client.id), [client.id, onDone])
-  const kiteStatus = useAsync(() => api.kiteStatus(client.id), [client.id])
 
   async function connectKite() {
     if (!kiteApiKey || !kiteAccessToken) {
@@ -321,7 +332,7 @@ function UploadBar({ client, onDone }) {
         // 409 = this exact file was uploaded before. Let the user re-import it on purpose;
         // trades already stored are still skipped by fingerprint, only missing ones are added.
         if (e.status !== 409 || !window.confirm(
-          'This exact file was already uploaded for this client.\n\n' +
+          'This exact file was already uploaded.\n\n' +
           'Upload it again anyway? Trades already stored are skipped; only missing ones are added.'
         )) throw e
         r = await api.uploadTradebook(client.id, file, { force: true })
@@ -338,31 +349,21 @@ function UploadBar({ client, onDone }) {
     }
   }
 
-  // Calculate date range from trades
-  const trades = t.data?.data || []
-  let earliestDate = null
-  let latestDate = null
-  let daysOld = null
-
-  if (trades.length > 0) {
-    const dates = trades.map(t => new Date(t.trade_date)).sort((a, b) => a - b)
-    earliestDate = dates[0]
-    latestDate = dates[dates.length - 1]
-    const today = new Date()
-    daysOld = Math.floor((today - latestDate) / (1000 * 60 * 60 * 24))
-  }
+  const earliestDate = span.data?.first_date ? new Date(span.data.first_date) : null
+  const latestDate = span.data?.last_date ? new Date(span.data.last_date) : null
+  const daysOld = latestDate ? Math.floor((Date.now() - latestDate) / 86400000) : null
 
   const formatDate = (d) => d?.toLocaleDateString('en-IN', { year: 'numeric', month: 'short', day: 'numeric' })
 
   return (
     <div className="panel" style={{ padding: 14, marginTop: 8 }}>
-      <div style={{ display: 'flex', gap: 8, marginBottom: 12, alignItems: 'center' }}>
+      {!client.managed && <div style={{ display: 'flex', gap: 8, marginBottom: 12, alignItems: 'center' }}>
         <div style={{ flex: 1 }}>
           <button onClick={() => setMode('kite')} style={{ padding: '6px 12px', background: mode === 'kite' ? 'var(--up)' : 'transparent', border: '1px solid var(--line)', cursor: 'pointer', fontWeight: mode === 'kite' ? 'bold' : 'normal' }}>🔗 Kite API</button>
           <button onClick={() => setMode('manual')} style={{ padding: '6px 12px', marginLeft: 8, background: mode === 'manual' ? 'var(--up)' : 'transparent', border: '1px solid var(--line)', cursor: 'pointer', fontWeight: mode === 'manual' ? 'bold' : 'normal' }}>📤 Manual Upload</button>
         </div>
         <AccountSelector clientId={client.id} onAccountChange={() => setReloadAccounts((n) => n + 1)} />
-      </div>
+      </div>}
 
       {mode === 'kite' ? (
         <div>
@@ -370,7 +371,7 @@ function UploadBar({ client, onDone }) {
         </div>
       ) : (
         <div>
-          <strong>Manual Kite Tradebook Upload</strong>
+          <strong>{client.managed == null ? 'Manual Kite Tradebook Upload' : 'Upload your tradebook'}</strong>
           <div className="sub" style={{ margin: 0 }}>Zerodha, Upstox, Groww or Axis equity tradebook (.xlsx). Re-uploads dedupe automatically.</div>
           <div className="sub" style={{ margin: '8px 0 0 0', fontSize: 12, color: 'var(--muted)' }}>
             📊 Market data (LTP, prices) from Angel One
@@ -387,12 +388,12 @@ function UploadBar({ client, onDone }) {
           )}
           <div style={{ marginTop: 12, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
             <input ref={inputRef} type="file" accept=".xlsx,.xls" onChange={(e) => upload(e.target.files[0])} disabled={busy} />
-            <DownloadButton
+            {span.data?.total > 0 && <DownloadButton
               label="⬇ Download tradebook"
               title="Every stored trade for this client — including same-day and manually added ones — as an Excel file in the broker's own tradebook layout. It can be uploaded again without creating duplicates."
               onDownload={() => api.downloadTradebook(client.id)}
               onError={(text) => setMsg({ ok: false, text })}
-            />
+            />}
           </div>
           <UploadHistory client={client} reload={hist} onChanged={() => { setHist((n) => n + 1); onDone() }} />
         </div>
@@ -621,7 +622,7 @@ function ManualTradesPanel({ client, onChanged }) {
               <td className="r tnum">{inrFull(t.price)}</td>
               <td className="sub">{t.note}</td>
               <td className="r">
-                <button className="btn ghost" style={{ padding: '3px 9px' }} onClick={() => remove(t.fingerprint)}>Remove</button>
+                {!client.managed && <button className="btn ghost" style={{ padding: '3px 9px' }} onClick={() => remove(t.fingerprint)}>Remove</button>}
               </td>
             </tr>
           ))}
@@ -768,8 +769,9 @@ function Overview({ client, reload, onChanged }) {
           {d.unmatched_sell_symbols.join(', ')} {d.unmatched_sell_symbols.length > 1 ? 'were' : 'was'} sold with
           no matching buy in the tradebook ({inrFull(d.unmatched_sell_value)} of proceeds) — likely an IPO
           allotment, bonus, or a buy from before the tradebook window. Its cost basis is unknown, so this is
-          excluded from Realized P&amp;L rather than counted as pure profit. Add the acquisition cost below to include it.
-          <OpeningTradeFixer client={client} symbols={d.unmatched_sell_symbols} onChanged={onChanged} />
+          excluded from Realized P&amp;L rather than counted as pure profit.{' '}
+          {client.managed ? 'Your manager can add the acquisition cost to include it.' : 'Add the acquisition cost below to include it.'}
+          {!client.managed && <OpeningTradeFixer client={client} symbols={d.unmatched_sell_symbols} onChanged={onChanged} />}
         </div>
       )}
       <ManualTradesPanel client={client} onChanged={onChanged} />
@@ -1372,15 +1374,15 @@ function Dividends({ client }) {
   return (
     <div>
       <p className="sub">
-        Dividends recorded for this client, stored once entered — never re-fetched. Use "Find missing dividends"
-        to pull suggested past dividends from market data; nothing is added until you accept a row.
+        {client.managed ? 'Dividends your manager has recorded for you.' : `Dividends recorded for this client, stored once entered — never re-fetched. Use "Find missing dividends"
+        to pull suggested past dividends from market data; nothing is added until you accept a row.`}
       </p>
       <div className="cards" style={{ marginBottom: 16 }}>
         <Stat label="Total dividends recorded" value={inr(total)} sub={`${d.data.length} entries`} />
       </div>
-      <button className="btn" onClick={findMissing} disabled={suggestLoading}>
+      {!client.managed && <button className="btn" onClick={findMissing} disabled={suggestLoading}>
         {suggestLoading ? 'Searching…' : 'Find missing dividends'}
-      </button>
+      </button>}
       {suggestError && <ErrorBox error={suggestError} />}
       {suggestions && (
         <div className="panel tbl-scroll" style={{ padding: 16, marginTop: 12 }}>
@@ -1424,7 +1426,7 @@ function Dividends({ client }) {
                   <td className="tnum">{r.quantity}</td>
                   <td className="tnum">{inrFull(r.amount_per_share * r.quantity)}</td>
                   <td className="sub">{r.source}</td>
-                  <td><button className="btn ghost" onClick={() => remove(r.id)}>Remove</button></td>
+                  <td>{!client.managed && <button className="btn ghost" onClick={() => remove(r.id)}>Remove</button>}</td>
                 </tr>
               ))}
             </tbody>

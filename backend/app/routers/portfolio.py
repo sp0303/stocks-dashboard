@@ -445,6 +445,7 @@ async def trades(
     symbol: str | None = None,
     trade_type: str | None = None,
     tag: str | None = None,
+    limit: int | None = Query(None, ge=0, description="newest N rows; 0 = only the totals in meta"),
 ):
     """Raw trade ledger — every buy/sell including same-day intraday round trips."""
     store = get_store()
@@ -454,6 +455,9 @@ async def trades(
     if trade_type:
         ts = [t for t in ts if t["trade_type"] == trade_type.lower()]
     ts.sort(key=lambda t: (t["trade_date"], t.get("order_execution_time", "")), reverse=True)
+    span = {"first_date": ts[-1]["trade_date"], "last_date": ts[0]["trade_date"]} if ts else {}
+    if limit == 0 and not tag:
+        return {"data": [], "meta": {"total": len(ts), **span}}
     journal = await store.get_trade_journal(client_id)
     for t in ts:
         j = journal.get(t["fingerprint"], {})
@@ -461,7 +465,7 @@ async def trades(
         t["note"] = j.get("note", "")
     if tag:
         ts = [t for t in ts if tag in t["tag_ids"]]
-    return {"data": ts, "meta": {"total": len(ts)}}
+    return {"data": ts if limit is None else ts[:limit], "meta": {"total": len(ts), **span}}
 
 
 @router.get("/{client_id}/tags")

@@ -10,13 +10,13 @@ export default function StockAnalysis({ client, symbol, onBack }) {
     <div>
       <button className="btn ghost" onClick={onBack} style={{ marginBottom: 14 }}>← Back to {client.name}</button>
       {s.loading ? <Loading what={`${symbol} analysis`} /> : s.error ? <ErrorBox error={s.error} /> : (
-        <Body d={s.data} clientId={client.id} symbol={symbol} thesisData={thesis.data} onThesisUpdate={() => thesis.refetch?.()} />
+        <Body d={s.data} clientId={client.id} readOnly={client.managed} symbol={symbol} thesisData={thesis.data} onThesisUpdate={() => thesis.refetch?.()} />
       )}
     </div>
   )
 }
 
-function Body({ d, clientId, symbol, thesisData, onThesisUpdate }) {
+function Body({ d, clientId, readOnly, symbol, thesisData, onThesisUpdate }) {
   const held = d.current_quantity > 0
   const [thesis, setThesis] = useState(thesisData || {})
   const [editing, setEditing] = useState(false)
@@ -101,7 +101,7 @@ function Body({ d, clientId, symbol, thesisData, onThesisUpdate }) {
       {/* Investment Thesis */}
       <h2 style={{ marginTop: 28, display: 'flex', gap: 12, alignItems: 'center' }}>
         Investment Thesis
-        {!editing && <button className="btn sm" onClick={() => setEditing(true)}>✎ Edit</button>}
+        {!editing && !readOnly && <button className="btn sm" onClick={() => setEditing(true)}>✎ Edit</button>}
       </h2>
       <div className="panel" style={{ padding: 16 }}>
         {/* Past Orders Context */}

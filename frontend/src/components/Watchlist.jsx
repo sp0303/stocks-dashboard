@@ -16,7 +16,7 @@ export const SECTORS = [
 const MAX_WATCHLISTS = 10
 
 // scope: 'managers' | 'clients'
-export default function Watchlist({ scope, id, title = 'Watchlist' }) {
+export default function Watchlist({ scope, id, title = 'Watchlist', readOnly = false, own = false }) {
   const isManager = scope === 'managers'
   // Named lists (managers only). Clients keep a single default list — no tab bar.
   const [lists, setLists] = useState(isManager ? null : [])
@@ -117,8 +117,8 @@ export default function Watchlist({ scope, id, title = 'Watchlist' }) {
   return (
     <div>
       <h2>{title}</h2>
-      <p className="sub">Click a symbol to open its detail panel — price history, added-on / alert settings, and notes.</p>
-      <AlertsBar />
+      <p className="sub">{readOnly ? 'Stocks your manager is tracking for you. Click a symbol for its price history.' : 'Click a symbol to open its detail panel — price history, added-on / alert settings, and notes.'}</p>
+      {!readOnly && !own && <AlertsBar />}
 
       {isManager && (
         <WatchlistTabs
@@ -144,7 +144,7 @@ export default function Watchlist({ scope, id, title = 'Watchlist' }) {
         />
       )}
 
-      <form className="row" onSubmit={add} style={{ marginBottom: 12 }}>
+      {!readOnly && <form className="row" onSubmit={add} style={{ marginBottom: 12 }}>
         <input placeholder="Add symbol e.g. INFY" value={sym}
           onChange={(e) => setSym(e.target.value)} style={{ textTransform: 'uppercase' }} />
         <input placeholder="Why? (optional)" value={why}
@@ -160,17 +160,17 @@ export default function Watchlist({ scope, id, title = 'Watchlist' }) {
           {SECTORS.map((s) => <option key={s} value={s}>{s}</option>)}
         </select>
         <button className="btn" disabled={busy || !sym.trim() || !ready}>+ Add</button>
-      </form>
+      </form>}
       {err && <div className="err" style={{ marginBottom: 10 }}>⚠ {err}</div>}
 
       {open && (
         <StockDetailDrawer symbol={open.symbol} row={open} onClose={() => setOpen(null)}
-          onUpdate={(patch) => updateEntry(open.symbol, patch)} />
+          onUpdate={readOnly ? undefined : (patch) => updateEntry(open.symbol, patch)} />
       )}
 
       {w.loading ? <Loading what="watchlist" /> : w.error ? <ErrorBox error={w.error} /> :
         w.data.length === 0 ? (
-          <div className="empty">Nothing tracked yet. Add a symbol above.</div>
+          <div className="empty">Nothing tracked yet.{!readOnly && ' Add a symbol above.'}</div>
         ) : (
           <div className="panel tbl-scroll">
             <table>
@@ -184,7 +184,7 @@ export default function Watchlist({ scope, id, title = 'Watchlist' }) {
               </thead>
               <tbody>
                 {pageRows.map((r) => (
-                  <WatchlistRow key={r.symbol} row={r} onOpen={() => setOpen(r)}
+                  <WatchlistRow key={r.symbol} row={r} readOnly={readOnly} onOpen={() => setOpen(r)}
                     onRemove={() => remove(r.symbol)} onUpdate={(patch) => updateEntry(r.symbol, patch)} />
                 ))}
               </tbody>
@@ -317,7 +317,7 @@ function AlertsBar() {
   )
 }
 
-function WatchlistRow({ row: r, onOpen, onRemove, onUpdate }) {
+function WatchlistRow({ row: r, readOnly, onOpen, onRemove, onUpdate }) {
   const [why, setWhy] = useState(r.why || '')
   const isUnclassified = !r.auto_sector || r.auto_sector === 'Unclassified'
   const sectorValue = r.sector_custom ? (r.sector || '') : ''
@@ -348,12 +348,12 @@ function WatchlistRow({ row: r, onOpen, onRemove, onUpdate }) {
         )}
       </td>
       <td onClick={(e) => e.stopPropagation()}>
-        <textarea className="journal-cell journal-cell-multiline" placeholder="Why watching…" value={why} rows={2}
+        <textarea className="journal-cell journal-cell-multiline" placeholder={readOnly ? '' : 'Why watching…'} value={why} rows={2} readOnly={readOnly}
           onChange={(e) => setWhy(e.target.value)}
           onBlur={() => { if (why !== (r.why || '')) onUpdate({ why }) }} />
       </td>
       <td onClick={(e) => e.stopPropagation()}>
-        <select className="journal-cell"
+        <select className="journal-cell" disabled={readOnly}
           style={{
             minWidth: 150,
             borderColor: isUnclassified ? '#ff9800' : undefined,
@@ -372,8 +372,8 @@ function WatchlistRow({ row: r, onOpen, onRemove, onUpdate }) {
         </select>
       </td>
       <td className="r">
-        <button className="btn ghost" style={{ padding: '4px 10px' }}
-          onClick={(e) => { e.stopPropagation(); onRemove() }}>Remove</button>
+        {!readOnly && <button className="btn ghost" style={{ padding: '4px 10px' }}
+          onClick={(e) => { e.stopPropagation(); onRemove() }}>Remove</button>}
       </td>
     </tr>
   )

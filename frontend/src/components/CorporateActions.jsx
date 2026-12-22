@@ -130,9 +130,9 @@ export function CorporateActionsFeed({ client }) {
         <div className="sub" style={{ margin: 0 }}>
           {rows.length} actions on record · {qtyChanging.length} split/bonus events affect share counts
         </div>
-        <button className="btn" onClick={refresh} disabled={busy}>
+        {!client.managed && <button className="btn" onClick={refresh} disabled={busy}>
           {busy ? 'Refreshing…' : '↻ Refresh from NSE'}
-        </button>
+        </button>}
       </div>
       {msg && <div className="sub" style={{ marginBottom: 10 }}>{msg}</div>}
       {s.loading ? <Loading what="corporate actions" /> : s.error ? <ErrorBox error={s.error} /> : (

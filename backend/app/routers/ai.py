@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 from app.routers import portfolio as P
 from app.services import ai_quota, analytics, gemini, trade_notes
-from app.services.auth import require_client_access
+from app.services.auth import Identity, require_client_access
 
 router = APIRouter(prefix="/api/clients/{client_id}/ai", tags=["ai"],
                    dependencies=[Depends(require_client_access)])
@@ -85,7 +85,7 @@ async def _realised(cid: str) -> dict:
     return _shrink({k: v for k, v in d.items() if k != "days"})
 
 
-def _note_tools(cid: str, proposals: list[dict]) -> list[gemini.Tool]:
+def _note_tools(cid: str, proposals: list[dict], can_write: bool = True) -> list[gemini.Tool]:
     async def read(a):
         rows = await trade_notes.read(cid, a.get("symbol"))
         return {"count": len(rows), "notes": rows,
@@ -108,10 +108,11 @@ def _note_tools(cid: str, proposals: list[dict]) -> list[gemini.Tool]:
                           "last_buy": r["last_buy"], "last_sell": r["last_sell"]})
         return {"status": "awaiting_confirmation", "symbol": r["symbol"], "line": line, "saved": False}
 
-    return gemini.note_tool_decls(read, propose, with_client=False)
+    tools = gemini.note_tool_decls(read, propose, with_client=False)
+    return tools if can_write else tools[:1]  # a manager's client reads notes only
 
 
-def _tools(cid: str, proposals: list[dict] | None = None) -> list[gemini.Tool]:
+def _tools(cid: str, proposals: list[dict] | None = None, can_write: bool = True) -> list[gemini.Tool]:
     def t(name, desc, run, params=None):
         decl = {"name": name, "description": desc}
         if params:
@@ -133,8 +134,14 @@ def _tools(cid: str, proposals: list[dict] | None = None) -> list[gemini.Tool]:
         t("risk", "Concentration, health score and risk alerts.", lambda a: _risk(cid)),
         t("realised_pnl", "Realised P&L summary: total, win and loss days, best and worst day.",
           lambda a: _realised(cid)),
-        *_note_tools(cid, proposals if proposals is not None else []),
+        *_note_tools(cid, proposals if proposals is not None else [], can_write),
     ]
+
+
+VIEW_ONLY_RULE = (
+    " This user is a manager's client: they can read notes but cannot add or change them, and "
+    "propose_note is not available. If they ask to save a note, say their manager can add it."
+)
 
 
 class Msg(BaseModel):
@@ -147,7 +154,7 @@ class ChatBody(BaseModel):
 
 
 @router.post("/chat")
-async def chat(client_id: str, body: ChatBody):
+async def chat(client_id: str, body: ChatBody, ident: Identity = Depends(require_client_access)):
     if not gemini.enabled():
         raise HTTPException(503, "Katha AI is not configured")
     msgs = [m.model_dump() for m in body.messages if m.role in ("user", "assistant") and m.text.strip()]
@@ -156,8 +163,9 @@ async def chat(client_id: str, body: ChatBody):
     async with ai_quota.budget("client", client_id) as record:
         try:
             proposals: list[dict] = []
-            out = await gemini.chat(msgs, _tools(client_id, proposals),
-                                    system=gemini.CHAT_SYSTEM + "\n" + gemini.NOTES_RULES)
+            out = await gemini.chat(msgs, _tools(client_id, proposals, not ident.view_only),
+                                    system=gemini.CHAT_SYSTEM + "\n" + gemini.NOTES_RULES
+                                    + (VIEW_ONLY_RULE if ident.view_only else ""))
         except RuntimeError as e:
             if str(e) == "rate_limited":
                 raise HTTPException(429, "Katha AI is busy; try again in a minute")
