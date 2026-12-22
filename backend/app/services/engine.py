@@ -10,6 +10,7 @@ trade carries a `charges` value it is folded in (buy cost += charges, sell proce
 """
 from __future__ import annotations
 
+import re
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from datetime import date as _date
@@ -327,18 +328,38 @@ def matched_trades(trades: Iterable[dict], actions: Iterable[dict] | None = None
     return out
 
 
-def compute_round_trips(trades: Iterable[dict]) -> list[dict]:
+def compute_round_trips(trades: Iterable[dict],
+                        actions: Iterable[dict] | None = None) -> list[dict]:
     """FIFO-matched closed round trips ("playbook" rows): each row is one buy-lot
     slice matched against a sell. A sell spanning multiple buy lots produces one row
     per lot consumed; a buy sold off in pieces produces one row per piece sold.
     Only closed (bought-and-sold) quantity is returned — open positions have no row.
+
+    ``actions`` are applied to open lots exactly as compute_positions does (R8). Without
+    them, 100 shares bought at 1000 and sold as 1000 at 110 after a 1:10 split showed as an
+    89,000 loss instead of a 10,000 profit. Rows are in the terms the shares were SOLD in.
     """
     trades, sym_isin, display = _prep(trades)
 
     lots: dict[str, deque[Lot]] = defaultdict(deque)
     round_trips: list[dict] = []
 
+    stream: list[tuple] = []
     for t in trades:
+        prio = 0 if str(t.get("trade_type", "")).lower() == "buy" else 1
+        stream.append((str(t.get("trade_date", "")), prio, str(t.get("order_execution_time", "")), "T", t))
+    for ex, key, mult, _atype in _adjustment_events(actions, sym_isin):
+        stream.append((ex, -1, "", "A", (key, mult)))
+    stream.sort(key=lambda x: (x[0], x[1], x[2]))
+
+    for _d, _p, _tm, kind, payload in stream:
+        if kind == "A":
+            key, mult = payload
+            for lot in lots.get(key, ()):
+                lot.qty *= mult
+                lot.unit_cost /= mult
+            continue
+        t = payload
         key = _rkey_of(t, sym_isin)
         symbol = display.get(key, str(t.get("symbol")))
         qty = _num(t.get("quantity"))
@@ -390,6 +411,21 @@ def compute_round_trips(trades: Iterable[dict]) -> list[dict]:
 #: paid for in full and whose trade value therefore IS capital deployed.
 EQUITY_SEGMENTS = {"EQ", "EQUITY", "CASH", "BE", "BSE_EQ", "NSE_EQ"}
 
+#: What brokers call futures, options, currency and commodity segments...
+_DERIVATIVE_SEGMENT = re.compile(r"FO|F&O|FUT|OPT|CDS|CURR|MCX|COM|DERIV")
+#: ...and what their contracts look like when the file has no segment (NIFTY26DECFUT,
+#: BANKNIFTY26D2248000CE). The digit before CE/PE keeps RELIANCE and friends out.
+_DERIVATIVE_SYMBOL = re.compile(r"\d[A-Z]{3}FUT$|\d(CE|PE)$")
+
+
+def is_derivative(t: dict) -> bool:
+    """A futures/options trade. An unknown or blank segment is equity: dropping it would
+    silently empty a client's portfolio."""
+    seg = str(t.get("segment") or "").strip().upper()
+    if seg in EQUITY_SEGMENTS:
+        return False
+    return bool(_DERIVATIVE_SEGMENT.search(seg) or _DERIVATIVE_SYMBOL.search(str(t.get("symbol") or "").upper()))
+
 
 def split_segments(trades: Iterable[dict]) -> tuple[list[dict], list[dict]]:
     """Split cash-equity trades from derivative (F&O / NRML) trades.
@@ -412,8 +448,7 @@ def split_segments(trades: Iterable[dict]) -> tuple[list[dict], list[dict]]:
     equity: list[dict] = []
     derivatives: list[dict] = []
     for t in trades:
-        seg = str(t.get("segment") or "").strip().upper()
-        (equity if not seg or seg in EQUITY_SEGMENTS else derivatives).append(t)
+        (derivatives if is_derivative(t) else equity).append(t)
     return equity, derivatives
 
 
@@ -436,11 +471,14 @@ def split_intraday(trades: Iterable[dict]) -> tuple[list[dict], list[dict]]:
     series metadata from an actual row that day) so the FIFO engine still sees the right
     net quantity and cash flow for what was actually taken into/out of delivery.
 
+    Futures and options are left out of both (R9): their notional is not capital and their
+    contracts are not shares. They stay in the stored ledger.
+
     Returns (delivery_trades, intraday_trades). intraday_trades are summary records
     ({symbol, date, quantity, buy_price, sell_price, pnl}), not raw buy/sell rows — there
     is nothing further for the FIFO engine to do with a same-day round trip.
     """
-    trades = list(trades)
+    trades, _derivatives = split_segments(trades)
     by_day: dict[tuple[str, str], list[dict]] = defaultdict(list)
     for t in trades:
         by_day[(t.get("symbol"), t.get("trade_date"))].append(t)
@@ -463,21 +501,26 @@ def split_intraday(trades: Iterable[dict]) -> tuple[list[dict], list[dict]]:
         sell_val = sum(r["quantity"] * r["price"] for r in sells)
         vwap_buy = buy_val / buy_qty
         vwap_sell = sell_val / sell_qty
+        buy_chg = sum(_num(r.get("charges")) for r in buys) / buy_qty      # per share
+        sell_chg = sum(_num(r.get("charges")) for r in sells) / sell_qty
 
         intraday.append({
             "symbol": symbol, "date": day, "quantity": round(matched, 6),
             "buy_price": round(vwap_buy, 4), "sell_price": round(vwap_sell, 4),
-            "pnl": round(matched * (vwap_sell - vwap_buy), 2),
+            "pnl": round(matched * (vwap_sell - vwap_buy - buy_chg - sell_chg), 2),
         })
 
         leftover = buy_qty - sell_qty  # >0: net buy carried to delivery; <0: net sell reduced a prior holding
         if abs(leftover) > 1e-9:
             side_rows = buys if leftover > 0 else sells
             vwap = vwap_buy if leftover > 0 else vwap_sell
+            chg = buy_chg if leftover > 0 else sell_chg
             synthetic = {
                 **side_rows[0],
                 "quantity": round(abs(leftover), 6),
                 "price": round(vwap, 4),
+                "charges": round(chg * abs(leftover), 4),
+                "trade_value": round(vwap * abs(leftover), 4),
                 "trade_type": "buy" if leftover > 0 else "sell",
                 "trade_id": f"{side_rows[0].get('trade_id', '')}-delivery",
             }

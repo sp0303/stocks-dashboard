@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react'
 import { api } from '../api.js'
 import { Loading, ErrorBox, useAsync } from './common.jsx'
+import { ManagerChecks } from './BookCheck.jsx'
 import ManagerMetrics from './ManagerMetrics.jsx'
 import ManagerHoldings from './ManagerHoldings.jsx'
 import ManagerTradeLog from './ManagerTradeLog.jsx'
@@ -78,6 +79,11 @@ export default function ManagerView({ managers, manager, setManager, onOpenClien
             onToggleStatus={toggleStatus}
             onDeleteClient={del}
           />
+
+          {cs.data?.length > 0 && (
+            <ManagerChecks managerId={manager.id} reload={reload}
+              onOpenClient={(r) => onOpenClient(cs.data.find((c) => c.id === r.client_id) || { id: r.client_id, name: r.name })} />
+          )}
 
           {cs.data?.length > 0 && (
             <div style={{ marginTop: 32 }}>

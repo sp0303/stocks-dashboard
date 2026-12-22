@@ -14,7 +14,7 @@ import uuid
 from app.models.schemas import (
     DividendCreate, DividendUpdate, ManualTradeCreate, TagCreate, TagUpdate, TradeNoteUpdate, TradeTagsUpdate,
 )
-from app.services import analytics, ingestion
+from app.services import analytics, book_check, ingestion
 from app.services.engine import compute_positions, matched_trades, split_intraday
 from app.services.llm import fallback_narrate, narrate
 from app.services.market_data import get_dividend_history
@@ -205,24 +205,27 @@ async def allocation(
     basis: str = Query("current", pattern="^(current|invested)$"),
 ):
     trades = await _trades_or_404(client_id)
-    return {"data": analytics.allocation(trades, by, basis)}
+    return {"data": analytics.allocation(trades, by, basis, await _actions_for(trades))}
 
 
 @router.get("/{client_id}/concentration")
 async def concentration(client_id: str):
     trades = await _trades_or_404(client_id)
-    return {"data": analytics.concentration(trades)}
+    return {"data": analytics.concentration(trades, await _actions_for(trades))}
 
 
 _perf_series_cache: dict[str, tuple[list[dict], float]] = {}
 _PERF_SERIES_TTL = 900   # 15 min; the curve only moves once a day + on a new trade
 
 
-def _perf_cache_key(client_id: str, trades: list[dict]) -> str:
-    """Invalidate when trades change: count + latest trade date is enough — an upload
-    always adds rows or moves the max date."""
-    last = max((t["trade_date"] for t in trades), default="")
-    return f"{client_id}:{len(trades)}:{last}"
+def _perf_cache_key(client_id: str, trades: list[dict], actions: list[dict] | None = None) -> str:
+    """Changes whenever a trade or a corporate action does. Count + last date missed an
+    edited trade, one replaced by another, and a split that arrives after the upload."""
+    rows = sorted((str(t.get("trade_date")), str(t.get("symbol")), str(t.get("trade_type")),
+                   t.get("quantity") or 0, t.get("price") or 0) for t in trades)
+    acts = sorted((str(a.get("ex_date")), str(a.get("symbol")), a.get("qty_multiplier") or 1) for a in actions or []
+                  if a.get("type") in ("SPLIT", "BONUS"))
+    return f"{client_id}:{len(trades)}:{hash((tuple(rows), tuple(acts)))}"
 
 
 async def cached_performance_series(client_id: str, trades: list[dict],
@@ -232,7 +235,7 @@ async def cached_performance_series(client_id: str, trades: list[dict],
     changes at most once a day, so memoise it per client and let the poll storm hit the
     cache instead of the CPU."""
     import time as _t
-    key = _perf_cache_key(client_id, trades)
+    key = _perf_cache_key(client_id, trades, actions)
     hit = _perf_series_cache.get(key)
     if hit and _t.time() - hit[1] < _PERF_SERIES_TTL:
         return hit[0]
@@ -256,12 +259,12 @@ async def warm_performance_cache() -> None:
     done = 0
     for c in clients:
         try:
-            trades = await store.list_trades(c["id"])
+            trades, _ = split_intraday(await store.list_trades(c["id"]))
             if not trades:
                 continue
             actions = await _actions_for(trades)
             await cached_performance_series(c["id"], trades, actions)
-            await cached_trade_analytics(c["id"], trades)
+            await cached_trade_analytics(c["id"], trades, actions)
             done += 1
         except Exception as exc:
             log.warning("performance warm %s: %s", c.get("id"), exc)
@@ -314,7 +317,7 @@ async def compute_performance_series(trades: list[dict], actions: list[dict]) ->
     if not series:
         # No usable price history at all — fall back to the cost-basis curve so the chart
         # renders something truthful (it just can't show unrealised movement).
-        return analytics.performance_series(trades)
+        return analytics.performance_series(trades, actions)
 
     for key, prices in index_prices.items():
         bench = {row["date"]: row for row in analytics.benchmark_series(flow_trades, prices, calendar)}
@@ -379,7 +382,8 @@ async def attribution(client_id: str, response: Response):
     # Calculate all Phase 2 attribution metrics
     attribution_data = analytics.compute_attribution_metrics(
         performance_series,
-        trades
+        trades,
+        actions,
     )
 
     return {"data": attribution_data}
@@ -389,17 +393,16 @@ _ta_cache: dict[str, tuple[dict, float]] = {}
 _TA_TTL = 900
 
 
-async def cached_trade_analytics(client_id: str, trades: list[dict]) -> dict:
+async def cached_trade_analytics(client_id: str, trades: list[dict], actions: list[dict]) -> dict:
     """compute_trade_analytics resolves a sector per distinct symbol (a possible network
     lookup) and matches every round trip — heavy for a big book, and the section polls.
-    Memoise per client, invalidated by trade count + last trade date."""
+    Memoise per client until its trades or corporate actions change."""
     import time as _t
-    last = max((t["trade_date"] for t in trades), default="")
-    key = f"{client_id}:{len(trades)}:{last}"
+    key = _perf_cache_key(client_id, trades, actions)
     hit = _ta_cache.get(key)
     if hit and _t.time() - hit[1] < _TA_TTL:
         return hit[0]
-    data = await run_in_threadpool(analytics.compute_trade_analytics, trades)
+    data = await run_in_threadpool(analytics.compute_trade_analytics, trades, actions)
     _ta_cache[key] = (data, _t.time())
     return data
 
@@ -408,7 +411,7 @@ async def cached_trade_analytics(client_id: str, trades: list[dict]) -> dict:
 async def trade_analytics(client_id: str):
     """Phase 3: Trade quality metrics (win rate, profit factor, best/worst trades)."""
     trades = await _trades_or_404(client_id)
-    return {"data": await cached_trade_analytics(client_id, trades)}
+    return {"data": await cached_trade_analytics(client_id, trades, await _actions_for(trades))}
 
 
 @router.get("/{client_id}/risk-monitoring")
@@ -428,15 +431,12 @@ async def xirr(client_id: str):
     trades = await _trades_or_404(client_id)
     dividends = await store.list_dividends(client_id)
     actions = await _actions_for(trades)
-    # Cash flows describe only the shares the P&L describes: proceeds of sells with no
-    # matching buy (demerger credits, IPO allotments) are not returns on invested money.
-    flow_trades = matched_trades(trades, actions)
     # One CAGR definition across the app: the time-weighted one from the NAV curve, the same
     # figure the Overview metrics show. This card used to compute its own from open cost
     # basis and disagreed with the Overview for the same account (+10.6% vs -12.1%).
     series = await cached_performance_series(client_id, trades, actions)
     cagr = analytics.calculate_cagr(analytics.twr_series(series))
-    return {"data": {"xirr": analytics.portfolio_xirr(flow_trades, dividends), "cagr": cagr}}
+    return {"data": {"xirr": analytics.portfolio_xirr(trades, dividends, actions=actions), "cagr": cagr}}
 
 
 @router.get("/{client_id}/trades")
@@ -459,8 +459,10 @@ async def trades(
     if limit == 0 and not tag:
         return {"data": [], "meta": {"total": len(ts), **span}}
     journal = await store.get_trade_journal(client_id)
+    flags = book_check.flags_by_trade(await store.get_book_check(client_id))
     for t in ts:
         j = journal.get(t["fingerprint"], {})
+        t["flags"] = flags.get(t["fingerprint"], [])
         t["tag_ids"] = j.get("tag_ids", [])
         t["note"] = j.get("note", "")
     if tag:
@@ -555,7 +557,7 @@ async def playbook(
     ts = await _trades_or_404(client_id)
     journal = await store.get_trade_journal(client_id)
     tags = await store.list_tags(client_id)
-    rows = analytics.playbook(ts, journal, tags)
+    rows = analytics.playbook(ts, journal, tags, await _actions_for(ts))
     if symbol:
         rows = [r for r in rows if r["symbol"] == symbol.upper()]
     rows.sort(key=lambda r: r[sort] if r[sort] is not None else 0, reverse=(order == "desc"))
@@ -583,7 +585,7 @@ async def playbook_by_stock(client_id: str, min_days: int | None = None,
         _, intraday_recs = await _delivery_and_intraday(client_id)
         return {"data": analytics.intraday_by_stock(intraday_recs)}
     trades = await _trades_or_404(client_id)
-    return {"data": analytics.playbook_by_stock(trades, min_days, max_days)}
+    return {"data": analytics.playbook_by_stock(trades, min_days, max_days, await _actions_for(trades))}
 
 
 @router.get("/{client_id}/playbook/export")
@@ -597,9 +599,10 @@ async def playbook_export(client_id: str):
     tags = await store.list_tags(client_id)
     client = await store.get_client(client_id)
 
-    lot_rows = analytics.playbook(trades, journal, tags)          # already sorted
-    by_stock = analytics.playbook_by_stock(trades, None, None)
-    within_week = analytics.playbook_by_stock(trades, 1, 7)
+    actions = await _actions_for(trades)
+    lot_rows = analytics.playbook(trades, journal, tags, actions)  # already sorted
+    by_stock = analytics.playbook_by_stock(trades, None, None, actions)
+    within_week = analytics.playbook_by_stock(trades, 1, 7, actions)
     _, intraday_recs = await _delivery_and_intraday(client_id)
     intraday = analytics.intraday_by_stock(intraday_recs)
 
@@ -710,7 +713,7 @@ async def pnl_calendar(client_id: str):
     tags = await get_store().list_tags(client_id)
 
     # Get closed round-trips from analytics.playbook (the same rows the UI Playbook table shows).
-    rows = analytics.playbook(trades, journal, tags)
+    rows = analytics.playbook(trades, journal, tags, await _actions_for(trades))
 
     # Group by sell_date: aggregate realized P&L, count wins/losses, collect symbols.
     days: dict[str, dict] = {}
@@ -769,7 +772,7 @@ async def holding_summary(client_id: str):
     only place they're reachable — the Holdings tab only lists what's still open) show
     whether an investment thesis was ever recorded for them."""
     trades = await _trades_or_404(client_id)
-    rows = analytics.holding_summary(trades)
+    rows = analytics.holding_summary(trades, await _actions_for(trades))
     store = get_store()
     theses = await store.list_stock_theses(client_id)
     symbols_with_thesis = {t["symbol"] for t in theses if t.get("thesis") or t.get("target_type")}
@@ -788,7 +791,7 @@ async def holding_summary_narrative(client_id: str):
     blocking httpx calls, and awaiting it inline would freeze every other
     request on this server for the entire call (single uvicorn worker)."""
     trades = await _trades_or_404(client_id)
-    rows = analytics.holding_summary(trades)
+    rows = analytics.holding_summary(trades, await _actions_for(trades))
     narrative = thinking = source = None
     if rows:
         # Gemini first (the only provider configured in production), cached per client and
@@ -870,6 +873,7 @@ async def dividend_suggestions(client_id: str, symbol: str | None = None):
             raise HTTPException(404, "no trades for this symbol")
         symbols = [symbol]
 
+    actions = await _actions_for(trades)
     exchange_by_symbol = {t["symbol"]: t.get("exchange") or "NSE" for t in trades}
     suggestions: list[dict] = []
     for sym in symbols:
@@ -882,7 +886,8 @@ async def dividend_suggestions(client_id: str, symbol: str | None = None):
             held_trades = [t for t in sym_trades if t["trade_date"] <= d["ex_date"]]
             if not held_trades:
                 continue
-            positions, _ = compute_positions(held_trades)
+            positions, _ = compute_positions(
+                held_trades, [a for a in actions if (a.get("ex_date") or "") <= d["ex_date"]])
             pos = next((p for p in positions if p.symbol == sym), None)
             qty = pos.quantity if pos else 0
             if qty <= 0:
@@ -942,6 +947,7 @@ async def add_manual_trade(client_id: str, body: ManualTradeCreate):
         "fingerprint": hashlib.sha1(raw.encode()).hexdigest(),
     }
     inserted, _ = await store.insert_trades([trade])
+    book_check.schedule(client_id)
     return {"data": {"inserted": inserted, "trade": trade}}
 
 
@@ -951,6 +957,7 @@ async def delete_manual_trade(client_id: str, fingerprint: str):
     ok = await store.delete_trade(client_id, fingerprint)
     if not ok:
         raise HTTPException(404, "manual trade not found")
+    book_check.schedule(client_id)
     return {"data": {"deleted": True}}
 
 
@@ -989,7 +996,7 @@ async def thesis_alerts(client_id: str):
     if not targeted:
         return {"data": []}
 
-    trades = await store.list_trades(client_id)
+    trades = await _trades_or_404(client_id)
     holdings_data = analytics.build_holdings(trades, actions=await _actions_for(trades))
     holdings = {h["symbol"]: h for h in holdings_data.get("holdings", [])}
 
@@ -1164,6 +1171,9 @@ async def kite_sync_trades(client_id: str):
             except Exception as e:
                 errors += 1
                 print(f"Error importing Kite trade: {e}")
+
+        if imported:
+            book_check.schedule(client_id)
 
         return {
             "data": {

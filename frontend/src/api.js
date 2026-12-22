@@ -122,6 +122,10 @@ export const api = {
   aiLiveTool: (base, name, args) => _postJson(`/api/${base}/ai/live/tool`, { name, args }).then((r) => r.data),
   appendTradeNote: (clientId, fingerprint, line) =>
     _postJson(`/api/clients/${clientId}/trades/${encodeURIComponent(fingerprint)}/note/append`, { line }).then((r) => r.data),
+  bookCheck: (clientId) => req(`/api/clients/${clientId}/ai/check`).then((r) => r.data),
+  runBookCheck: (clientId) => _postJson(`/api/clients/${clientId}/ai/check`, {}).then((r) => r.data),
+  bookChecks: (managerId) => req(`/api/managers/${managerId}/ai/checks`).then((r) => r.data),
+  runBookChecks: (managerId) => _postJson(`/api/managers/${managerId}/ai/checks`, {}).then((r) => r.data),
   aiSummary: (clientId) => req(`/api/clients/${clientId}/ai/summary`).then((r) => r.data),
 
   // ── Super Admin: members (Google sign-ins) ──

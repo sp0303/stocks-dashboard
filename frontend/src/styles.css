@@ -147,6 +147,36 @@ h2{font-size:16px;margin:26px 0 12px;letter-spacing:-.01em}
   border-radius:8px;font-size:12px;line-height:1.5;color:var(--faint);white-space:pre-wrap;
   max-height:220px;overflow-y:auto}
 
+/* Tradebook check */
+.book-check h3{font-size:15px;margin:22px 0 4px}
+.book-check .sub{max-width:80ch;margin:0 0 10px}
+.book-check-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}
+.book-check-verdict{font-size:18px;font-weight:700;margin:0 0 2px;color:var(--up)}
+.book-check-verdict.fix,.book-check-bad{color:var(--down);font-weight:600}
+.book-check-filters{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 14px}
+.book-check-filters button{min-height:36px;padding:6px 14px;border:1px solid var(--line-strong);border-radius:999px;
+  background:var(--surface);color:var(--ink);font:inherit;font-size:13.5px;cursor:pointer;font-variant-numeric:tabular-nums}
+.book-check-filters button.fix{color:var(--down)}
+.book-check-filters button[aria-pressed=true]{background:var(--accent-wash);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+.book-check-filters button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.book-check-flag{display:flex;gap:8px;align-items:baseline;padding:2px 0;min-width:300px}
+.book-check td:last-child{white-space:normal}
+.book-check-figures{min-width:0}
+.book-check-figures th,.book-check-figures td{white-space:normal}
+@media (max-width:640px){
+  .book-check-figures th,.book-check-figures td{padding:9px 5px;font-size:12.5px}
+  .book-check-figures th{font-size:10px;letter-spacing:0}
+  .book-check-trades{min-width:0;display:block}
+  .book-check-trades thead{display:none}
+  .book-check-trades tbody{display:block}
+  .book-check-trades tr{display:grid;grid-template-columns:auto 1fr auto auto auto;gap:4px 10px;padding:12px 0;border-bottom:1px solid var(--line)}
+  .book-check-trades td{padding:0;border:0;font-size:13px}
+  .book-check-trades td:last-child{grid-column:1/-1}
+  .book-check-flag{flex-wrap:wrap;gap:3px 8px;min-width:0}
+}
+.trade-flag{flex:none;font-size:12px;font-weight:600;padding:2px 8px;border-radius:6px;background:var(--accent-wash);color:var(--accent-ink)}
+.trade-flag.fix{background:color-mix(in srgb,var(--down) 14%,transparent);color:var(--down)}
+
 /* P&L calendar */
 .pnl-cal{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px 22px;box-shadow:var(--shadow)}
 .pnl-cal-header{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:16px;flex-wrap:wrap}

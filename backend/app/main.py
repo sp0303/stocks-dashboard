@@ -56,6 +56,9 @@ async def lifespan(app: FastAPI):
     # page load doesn't pay the O(trades^2) cold cost (served from Mongo daily history now).
     from app.routers.portfolio import warm_performance_cache
     perf_warm_task = asyncio.create_task(warm_performance_cache())
+    # Tradebooks uploaded before the automatic check existed, or changed while it was down.
+    from app.services.book_check import check_unchecked
+    book_check_task = asyncio.create_task(check_unchecked(delay=120))
     # The ORB engine runs on its own threads (the websocket SDK is thread-based and
     # every Angel call blocks), and never raises into startup: a misconfigured engine
     # must not stop the dashboard from serving. No-op unless ORB_ENABLED=true.
@@ -64,6 +67,7 @@ async def lifespan(app: FastAPI):
     stop_engine()
     warm_task.cancel()
     perf_warm_task.cancel()
+    book_check_task.cancel()
     alert_task.cancel()
     await store.close()
 

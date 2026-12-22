@@ -124,6 +124,22 @@ async def generate_text(system: str, user: str) -> str | None:
     return text or None
 
 
+async def generate_json(system: str, user: str, schema: dict) -> tuple[dict | None, int]:
+    """One-shot JSON in the given schema -> (reply or None if unreadable, tokens used). Raises
+    RuntimeError like _post, so the caller can tell a busy key from a bad answer."""
+    resp = await _post({
+        "systemInstruction": {"parts": [{"text": system}]},
+        "contents": [{"role": "user", "parts": [{"text": user}]}],
+        "generationConfig": {**_gen(8000, 0.1), "responseMimeType": "application/json", "responseSchema": schema},
+    })
+    text = "".join(p.get("text", "") for p in _parts(resp) if not p.get("thought"))
+    try:
+        out = json.loads(text)
+    except ValueError:
+        out = None
+    return (out if isinstance(out, dict) else None), _tokens(resp)
+
+
 Tool = tuple[dict, Callable[[dict], Awaitable[Any]]]
 
 

@@ -12,7 +12,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.models.schemas import ClientCreate, ClientUpdate
 from app.routers.portfolio import _actions_for, cached_performance_series
-from app.services import analytics, auth, client_login, ingestion
+from app.services import analytics, auth, book_check, client_login, ingestion
 from app.services.engine import compute_round_trips, split_intraday
 from app.store import get_store
 
@@ -333,7 +333,7 @@ async def manager_trade_log(manager_id: str, _: auth.Identity = Depends(auth.req
         trades = await _delivery_trades(c["id"])
         if not trades:
             continue
-        rts = await run_in_threadpool(compute_round_trips, trades)
+        rts = await run_in_threadpool(compute_round_trips, trades, await _actions_for(trades))
         journal = await store.get_trade_journal(c["id"])
 
         # Merge every closed cycle of a stock into ONE line per (account, symbol), like the
@@ -583,6 +583,7 @@ async def _import_tradebook(store, client: dict, content: bytes, file_name: str 
     # if the excel carried a client code and the client didn't have one, store it
     if parsed.client_id and not client.get("client_code"):
         await store.update_client(client_id, {"client_code": parsed.client_id})
+    book_check.schedule(client_id)
 
     return {
         "upload": upload,
@@ -686,4 +687,5 @@ async def delete_upload(client_id: str, upload_id: str, _: auth.Identity = Depen
     removed = await store.delete_upload(client_id, upload_id, _now())
     if removed is None:
         raise HTTPException(404, "upload not found or already deleted")
+    book_check.schedule(client_id)
     return {"data": {"upload_id": upload_id, "trades_removed": removed}}

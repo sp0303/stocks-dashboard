@@ -13,13 +13,26 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
 
 from app.routers import portfolio as P
-from app.services import ai_quota, analytics, gemini, trade_notes
+from app.services import ai_quota, analytics, book_check, gemini, trade_notes
 from app.services.auth import Identity, require_client_access
 
 router = APIRouter(prefix="/api/clients/{client_id}/ai", tags=["ai"],
                    dependencies=[Depends(require_client_access)])
 
 MAX_ROWS = 25
+
+
+@router.get("/check")
+async def read_check(client_id: str):
+    """The last automatic check of this tradebook; starts one when the trades changed since."""
+    return {"data": book_check.public(await book_check.state(client_id))}
+
+
+@router.post("/check")
+async def run_check(client_id: str):
+    """Check the tradebook again now (in the background)."""
+    book_check.schedule(client_id)
+    return {"data": book_check.public(await book_check.state(client_id, start=False))}
 
 
 def _shrink(x, depth=0):

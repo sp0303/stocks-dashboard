@@ -117,6 +117,10 @@ class Settings(BaseSettings):
     # Daily Gemini token budget per book (resets at midnight IST); 0 disables the chat.
     ai_daily_tokens_manager: int = 200_000
     ai_daily_tokens_client: int = 50_000
+    # Tradebook check (ADR-0012): runs after every upload. Its Gemini budget is per book per day and
+    # separate from the chat's; 0 keeps the calculation check and the rules but skips the AI review.
+    book_check_auto: bool = True
+    ai_daily_tokens_check: int = 500_000
     # Sarey live voice (Gemini Live): seconds of voice per book per day (resets midnight IST).
     gemini_live_model: str = "gemini-live-1"  # same price as gemini-4-live, plus 95% implicit-cache discount
     gemini_live_voice: str = "Kore"

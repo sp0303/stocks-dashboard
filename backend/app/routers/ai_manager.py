@@ -17,12 +17,39 @@ from pydantic import BaseModel
 
 from app.routers import ai as client_ai
 from app.routers import clients as C
-from app.services import ai_quota, gemini, trade_notes
+from app.services import ai_quota, book_check, gemini, trade_notes
 from app.services.auth import require_manager_scope
 from app.store import get_store
 
 router = APIRouter(prefix="/api/managers/{manager_id}/ai", tags=["ai"],
                    dependencies=[Depends(require_manager_scope)])
+
+
+
+async def _checks(manager_id: str, rerun: bool) -> dict:
+    rows = []
+    for c in await get_store().list_clients(manager_id):
+        if rerun:
+            book_check.schedule(c["id"])
+        p = book_check.public(await book_check.state(c["id"], start=not rerun))
+        if p["stored_trades"]:
+            rows.append({"client_id": c["id"], "name": c.get("name"), **{k: p[k] for k in (
+                "status", "running", "current", "finished_at", "to_fix", "wrong_figures")},
+                "ai": p["ai"].get("status")})
+    return {"data": rows}
+
+
+@router.get("/checks")
+async def read_checks(manager_id: str):
+    """One line per client tradebook: is it checked, and what needs a person."""
+    return await _checks(manager_id, rerun=False)
+
+
+@router.post("/checks")
+async def run_checks(manager_id: str):
+    """Check every tradebook in this book again (in the background, one after another)."""
+    return await _checks(manager_id, rerun=True)
+
 
 MAX_HOLDINGS = 60
 MAX_TRADES = 40

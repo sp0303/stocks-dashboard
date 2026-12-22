@@ -5,6 +5,7 @@ import StockAnalysis from './StockAnalysis.jsx'
 import Watchlist from './Watchlist.jsx'
 import { CorporateActionsFeed } from './CorporateActions.jsx'
 import TradebookUpload from './TradebookUpload.jsx'
+import { BookCheckSection, useBookCheck } from './BookCheck.jsx'
 import { OnScroll, jumpTo } from './OnScroll.jsx'
 
 const loadCharts = () => import('./ClientCharts.jsx')
@@ -31,6 +32,7 @@ const MENU = [
     { key: 'corp-actions', label: 'Corporate actions' },
   ] },
   { group: 'Review', items: [
+    { key: 'book-check', label: 'Tradebook check' },
     { key: 'trade-analytics', label: 'Trade analytics' },
     { key: 'playbook', label: 'Playbook' },
     { key: 'watchlist', label: 'Watchlist' },
@@ -136,8 +138,11 @@ export default function ClientDashboard({ client }) {
   // Right after the first upload the sections draw once before this read starts: no data yet means loading.
   const book = read.data || read.error ? read : { ...read, loading: true }
   const missing = book.data?.unmatched_sell_symbols?.length || 0
+  const check = useBookCheck(client.id, reload, !!span.data?.total)
+  const toFix = (check.data?.to_fix || 0) + (check.data?.wrong_figures || 0)
   const badges = {
     holdings: book.data?.open_positions ? { text: book.data.open_positions } : null,
+    'book-check': check.data?.running ? { text: 'checking' } : toFix ? { text: `${toFix} to fix`, fix: true } : null,
     ipos: missing ? { text: `${missing} to fix`, fix: true } : null,
   }
 
@@ -213,6 +218,9 @@ export default function ClientDashboard({ client }) {
             </Section>
             <Section id="corp-actions" title="Corporate actions" height={300} seen={seen}>
               <CorporateActionsFeed client={client} />
+            </Section>
+            <Section id="book-check" title="Tradebook check" height={420} seen={seen}>
+              <BookCheckSection client={client} check={check} />
             </Section>
             <Section id="trade-analytics" title="Trade analytics" height={1100} seen={seen}>
               <TradeAnalyticsSection client={client} reload={reload} />

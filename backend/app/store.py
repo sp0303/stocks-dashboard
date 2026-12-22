@@ -218,6 +218,12 @@ class BaseStore:
     ) -> list[dict]: ...
     async def corporate_actions_coverage(self) -> dict: ...
 
+    # latest automatic check of a client's tradebook (services/book_check.py), one per client.
+    # Kept apart from the client document, which list routes return whole.
+    async def get_book_check(self, client_id: str) -> dict | None: ...
+    async def save_book_check(self, client_id: str, doc: dict) -> None: ...
+    async def delete_book_check(self, client_id: str) -> None: ...
+
     # stock thesis — investment rationale, catalysts, risks, etc.
     async def get_stock_thesis(self, client_id: str, symbol: str) -> dict | None: ...
     async def save_stock_thesis(self, client_id: str, symbol: str, thesis: dict) -> dict: ...
@@ -387,6 +393,7 @@ class JsonStore(BaseStore):
             self._db["tags"] = [t for t in self._db["tags"] if t["client_id"] != cid]
             self._db["trade_tags"] = [t for t in self._db["trade_tags"] if t["client_id"] != cid]
             self._db["dividends"] = [d for d in self._db["dividends"] if d["client_id"] != cid]
+            self._db.get("book_checks", {}).pop(cid, None)
             self._flush()
             return len(self._db["clients"]) < before
 
@@ -785,6 +792,20 @@ class JsonStore(BaseStore):
         return [r for r in rows
                 if (r.get("isin") in iset) or ((r.get("symbol") or "").upper() in sset)]
 
+    async def get_book_check(self, client_id):
+        doc = self._db.get("book_checks", {}).get(client_id)
+        return dict(doc) if doc else None
+
+    async def save_book_check(self, client_id, doc):
+        async with self._lock:
+            self._db.setdefault("book_checks", {})[client_id] = dict(doc)
+            self._flush()
+
+    async def delete_book_check(self, client_id):
+        async with self._lock:
+            if self._db.get("book_checks", {}).pop(client_id, None):
+                self._flush()
+
     async def corporate_actions_coverage(self):
         rows = self._db["corporate_actions"]
         syms = {r.get("symbol") for r in rows if r.get("symbol")}
@@ -920,6 +941,7 @@ class MongoStore(BaseStore):
         await self.db.corporate_actions.create_index("key", unique=True)
         await self.db.corporate_actions.create_index([("isin", 1)])
         await self.db.corporate_actions.create_index([("symbol", 1)])
+        await self.db.book_checks.create_index("client_id", unique=True)
 
         # Load stock classifications (seed CSV + any persisted overrides) so sector/cap
         # resolve locally. Without this, MongoStore left the seed master empty and every
@@ -1018,6 +1040,7 @@ class MongoStore(BaseStore):
         await self.db.tags.delete_many({"client_id": cid})
         await self.db.trade_tags.delete_many({"client_id": cid})
         await self.db.dividends.delete_many({"client_id": cid})
+        await self.db.book_checks.delete_many({"client_id": cid})
         return res.deleted_count > 0
 
     async def _find_lists(self, owner_type, owner_id):
@@ -1336,6 +1359,16 @@ class MongoStore(BaseStore):
         if not ors:
             return []
         return [self._clean(d) async for d in self.db.corporate_actions.find({"$or": ors})]
+
+    async def get_book_check(self, client_id):
+        doc = await self.db.book_checks.find_one({"client_id": client_id})
+        return self._clean(doc) if doc else None
+
+    async def save_book_check(self, client_id, doc):
+        await self.db.book_checks.replace_one({"client_id": client_id}, dict(doc), upsert=True)
+
+    async def delete_book_check(self, client_id):
+        await self.db.book_checks.delete_many({"client_id": client_id})
 
     async def corporate_actions_coverage(self):
         total = await self.db.corporate_actions.count_documents({})

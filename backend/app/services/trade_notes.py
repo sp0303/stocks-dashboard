@@ -66,7 +66,9 @@ async def resolve(client_id: str, symbol: str) -> dict:
         return {"status": "ambiguous", "options": found[:10]}
     sym = found[0]
     mine = [t for t in trades if t.get("symbol") == sym]
-    rts = [r for r in await run_in_threadpool(compute_round_trips, trades) if r.get("symbol") == sym]
+    actions = await get_store().list_corporate_actions(
+        list({t["isin"] for t in mine if t.get("isin")}), [sym])
+    rts = [r for r in await run_in_threadpool(compute_round_trips, trades, actions) if r.get("symbol") == sym]
     buys = [t for t in mine if str(t.get("trade_type", "")).lower() == "buy"]
     sells = [t for t in mine if str(t.get("trade_type", "")).lower() == "sell"]
     if rts:

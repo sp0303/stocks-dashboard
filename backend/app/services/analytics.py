@@ -215,10 +215,11 @@ def portfolio_summary(trades: list[dict], actions: list[dict] | None = None) -> 
     }
 
 
-def allocation(trades: list[dict], by: str = "sector", basis: str = "current") -> list[dict]:
+def allocation(trades: list[dict], by: str = "sector", basis: str = "current",
+               actions: list[dict] | None = None) -> list[dict]:
     """Weight buckets by live market value ("current" — today's holdings)
     or by all capital ever deployed ("invested" — all stocks ever traded, open+closed)."""
-    data = build_holdings(trades)
+    data = build_holdings(trades, actions=actions)
     buckets: dict[str, float] = defaultdict(float)
     meta = classify  # for sector/cap classification
 
@@ -254,7 +255,8 @@ def allocation(trades: list[dict], by: str = "sector", basis: str = "current") -
         # its own weight, so the names churned most looked like the largest bets when they
         # may never have held more than a small position at a time.
         by_symbol: dict[str, list[dict]] = defaultdict(list)
-        for t in trades:
+        # matched shares only (R7): proceeds of shares never bought here would lower the peak
+        for t in matched_trades(trades, actions):
             by_symbol[t["symbol"]].append(t)
 
         open_symbols = {h["symbol"] for h in data["holdings"]}
@@ -279,8 +281,8 @@ def allocation(trades: list[dict], by: str = "sector", basis: str = "current") -
     return out
 
 
-def concentration(trades: list[dict]) -> dict:
-    data = build_holdings(trades)
+def concentration(trades: list[dict], actions: list[dict] | None = None) -> dict:
+    data = build_holdings(trades, actions=actions)
     total = data["totals"]["market_value"] or 0
     hs = sorted(
         (h for h in data["holdings"] if h["market_value"]),
@@ -288,7 +290,7 @@ def concentration(trades: list[dict]) -> dict:
         reverse=True,
     )
     top5 = sum(h["market_value"] for h in hs[:5])
-    sectors = allocation(trades, "sector")
+    sectors = allocation(trades, "sector", actions=actions)
     return {
         "top5_pct": round(top5 / total * 100, 2) if total else 0.0,
         "largest_stock": {"symbol": hs[0]["symbol"], "pct": hs[0]["portfolio_pct"]}
@@ -301,7 +303,7 @@ def concentration(trades: list[dict]) -> dict:
     }
 
 
-def performance_series(trades: list[dict]) -> list[dict]:
+def performance_series(trades: list[dict], actions: list[dict] | None = None) -> list[dict]:
     """Cumulative invested & realized over time (daily). A cost-basis performance view
     that needs no historical price backfill — realized P&L and net deployed capital by date.
     `total_value` (invested + realized, in rupees) is the portfolio line callers plot;
@@ -321,7 +323,9 @@ def performance_series(trades: list[dict]) -> list[dict]:
 
     for day in sorted(by_day):
         running.extend(by_day[day])
-        positions, realized = compute_positions(running)
+        # only the splits known by this day: a later one must not touch the count yet
+        positions, realized = compute_positions(
+            running, [a for a in actions or [] if (a.get("ex_date") or "") <= day])
         invested = sum(p.invested_value for p in positions if p.quantity > 0)
         total_value = invested + realized
 
@@ -753,33 +757,32 @@ def xirr(cashflows: list[tuple[str, float]], guess: float = 0.1) -> float | None
     return round((lo + hi) / 2, 6)
 
 
-def portfolio_cashflows(trades: list[dict], dividends: list[dict], market_value: float) -> list[tuple[str, float]]:
-    cfs: list[tuple[str, float]] = []
-    for t in trades:
-        gross = t["price"] * t["quantity"]
-        charges = t.get("charges") or 0.0
-        if t["trade_type"] == "buy":
-            cfs.append((t["trade_date"], -(gross + charges)))
-        else:
-            cfs.append((t["trade_date"], gross - charges))
-    for d in dividends:
-        cfs.append((d["ex_date"], d["amount_per_share"] * d["quantity"]))
-    if market_value:
-        cfs.append((date.today().strftime("%Y-%m-%d"), market_value))
-    return cfs
-
-
 def portfolio_xirr(trades: list[dict], dividends: list[dict] | None = None,
-                   today: date | None = None) -> float | None:
+                   today: date | None = None, actions: list[dict] | None = None) -> float | None:
     """Money-weighted return, suppressed under a year (R4) for the same reason CAGR is:
-    annualising a few months turns a 5% gain into a headline 20%+."""
+    annualising a few months turns a 5% gain into a headline 20%+.
+
+    Cash flows cover the same shares the P&L covers: splits applied (R8), shares sold
+    without a buy left out (R7), and a stock with no live price left out on both sides (R6);
+    counting its cost with no value today read as losing all of it."""
     if not trades:
         return None
     first = min(str(t["trade_date"])[:10] for t in trades)
     if ((today or date.today()) - date.fromisoformat(first)).days < 365:
         return None
-    data = build_holdings(trades)
-    cfs = portfolio_cashflows(trades, dividends or [], data["totals"]["market_value"])
+    data = build_holdings(trades, actions=actions)
+    unpriced = set(data["totals"]["unpriced_symbols"])
+    cfs: list[tuple[str, float]] = []
+    for r in compute_round_trips(trades, actions):
+        cfs.append((r["buy_date"][:10], -r["buy_price"] * r["quantity"]))
+        cfs.append((r["sell_date"][:10], r["sell_price"] * r["quantity"]))
+    for p in data["_positions"]:
+        if p.symbol not in unpriced:
+            cfs.extend((lot.trade_date[:10], -lot.qty * lot.unit_cost) for lot in p.open_lots)
+    cfs.extend((d["ex_date"][:10], d["amount_per_share"] * d["quantity"])
+               for d in dividends or [] if d["symbol"] not in unpriced)
+    if data["totals"]["market_value"]:
+        cfs.append(((today or date.today()).isoformat(), data["totals"]["market_value"]))
     return xirr(cfs)
 
 
@@ -879,7 +882,7 @@ def benchmark_series(trades: list[dict], prices: dict[str, float],
     return out
 
 
-def holding_summary(trades: list[dict]) -> list[dict]:
+def holding_summary(trades: list[dict], actions: list[dict] | None = None) -> list[dict]:
     """One row per position — open or closed — in a single unified shape:
     {symbol, status, days_held, return_pct, pnl, value}. This is the raw material
     for the LLM narration in llm.narrate(); kept purely structured (no I/O) so it's
@@ -887,7 +890,7 @@ def holding_summary(trades: list[dict]) -> list[dict]:
     """
     rows: list[dict] = []
 
-    data = build_holdings(trades)
+    data = build_holdings(trades, actions=actions)
     for h in data["holdings"]:
         rows.append(
             {
@@ -900,7 +903,7 @@ def holding_summary(trades: list[dict]) -> list[dict]:
             }
         )
 
-    for r in compute_round_trips(trades):
+    for r in compute_round_trips(trades, actions):
         rows.append(
             {
                 "symbol": r["symbol"],
@@ -1033,12 +1036,13 @@ def playbook(
     trades: list[dict],
     journal: dict[str, dict] | None = None,
     tags: list[dict] | None = None,
+    actions: list[dict] | None = None,
 ) -> list[dict]:
     """Closed round trips ("bought X, sold X, made/lost Y") — the trading playbook.
     'reason' is the buy trade's note if set, else its tag names joined."""
     journal = journal or {}
     tag_names = {t["id"]: t["name"] for t in (tags or [])}
-    rows = compute_round_trips(trades)
+    rows = compute_round_trips(trades, actions)
     for r in rows:
         j = journal.get(r.pop("buy_fingerprint"), {})
         r.pop("sell_fingerprint", None)
@@ -1051,7 +1055,8 @@ def playbook(
 
 
 def playbook_by_stock(trades: list[dict], min_days: int | None = None,
-                      max_days: int | None = None) -> list[dict]:
+                      max_days: int | None = None,
+                      actions: list[dict] | None = None) -> list[dict]:
     """Playbook rows collapsed to one row per stock — total qty, weighted-average
     buy/sell price, aggregate P&L. Weighted (not simple) averages, since round-trip
     lots vary in size and a simple average would misrepresent the actual entry/exit
@@ -1061,7 +1066,7 @@ def playbook_by_stock(trades: list[dict], min_days: int | None = None,
     Optional min_days/max_days keep only round trips whose holding period falls in that
     inclusive range — intraday is 0..0, "within a week" is 1..7 — so the same by-stock
     view can be sliced by how long positions were actually held."""
-    rows = compute_round_trips(trades)
+    rows = compute_round_trips(trades, actions)
     if min_days is not None:
         rows = [r for r in rows if (r.get("days") or 0) >= min_days]
     if max_days is not None:
@@ -1414,14 +1419,14 @@ def compute_performance_metrics(nav_series: list[dict],
 # Phase 2: Performance Attribution
 # ─────────────────────────────────────────────────────────────────────────────
 
-def calculate_sector_pnl(trades: list[dict]) -> dict[str, dict]:
+def calculate_sector_pnl(trades: list[dict], actions: list[dict] | None = None) -> dict[str, dict]:
     """Calculate P&L contribution by sector.
     Returns: {sector: {symbol: pnl_amount, ...}, ...}
     """
     from app.services.engine import compute_round_trips
     from app.services.securities import classify
 
-    round_trips = compute_round_trips(trades)
+    round_trips = compute_round_trips(trades, actions)
     sector_pnl = defaultdict(lambda: defaultdict(float))
 
     for rt in round_trips:
@@ -1435,13 +1440,13 @@ def calculate_sector_pnl(trades: list[dict]) -> dict[str, dict]:
     return {sector: dict(stocks) for sector, stocks in sector_pnl.items()}
 
 
-def calculate_sector_contribution(trades: list[dict]) -> dict:
+def calculate_sector_contribution(trades: list[dict], actions: list[dict] | None = None) -> dict:
     """Calculate contribution of each sector to total portfolio returns.
     Returns: {sector: {pnl: amount, contribution_pct: %}, ...}
     """
     from app.services.securities import classify
 
-    sector_pnl = calculate_sector_pnl(trades)
+    sector_pnl = calculate_sector_pnl(trades, actions)
     total_pnl = sum(
         sum(stocks.values()) for stocks in sector_pnl.values()
     )
@@ -1462,23 +1467,29 @@ def calculate_sector_contribution(trades: list[dict]) -> dict:
     return contributions
 
 
-def calculate_stock_contribution(trades: list[dict]) -> dict:
+def calculate_stock_contribution(trades: list[dict], actions: list[dict] | None = None) -> dict:
     """Calculate P&L contribution of each stock to total returns.
     Returns: {symbol: {pnl: amount, contribution_pct: %, sector: sector, ...}, ...}
     """
     from app.services.engine import compute_round_trips
     from app.services.securities import classify
 
-    round_trips = compute_round_trips(trades)
+    round_trips = compute_round_trips(trades, actions)
     total_pnl = sum(rt.get("pnl", 0) for rt in round_trips)
 
     if total_pnl == 0:
         return {}
 
-    contributions = {}
+    # A stock closed in several pieces has several rows: add them up (the last piece used to
+    # overwrite the others, turning a +500 stock into -500).
+    by_symbol: dict[str, list[dict]] = defaultdict(list)
     for rt in round_trips:
-        symbol = rt["symbol"]
-        pnl = rt.get("pnl", 0)
+        by_symbol[rt["symbol"]].append(rt)
+
+    contributions = {}
+    for symbol, rts in by_symbol.items():
+        pnl = sum(rt.get("pnl", 0) for rt in rts)
+        qty = sum(rt["quantity"] for rt in rts)
         meta = classify(symbol)
 
         contributions[symbol] = {
@@ -1486,15 +1497,16 @@ def calculate_stock_contribution(trades: list[dict]) -> dict:
             "contribution_pct": round((pnl / total_pnl) * 100, 2),
             "sector": meta.get("sector", "Unclassified"),
             "num_trades": sum(1 for t in trades if t["symbol"] == symbol),
-            "buy_price": rt.get("buy_price"),
-            "sell_price": rt.get("sell_price"),
+            "buy_price": round(sum(rt["buy_price"] * rt["quantity"] for rt in rts) / qty, 4),
+            "sell_price": round(sum(rt["sell_price"] * rt["quantity"] for rt in rts) / qty, 4),
         }
 
     return contributions
 
 
 def calculate_sector_vs_stock_attribution(performance_series: list[dict],
-                                        trades: list[dict]) -> dict:
+                                        trades: list[dict],
+                                        actions: list[dict] | None = None) -> dict:
     """Decompose returns into sector selection vs stock selection.
 
     This is a simplified attribution that answers:
@@ -1503,7 +1515,7 @@ def calculate_sector_vs_stock_attribution(performance_series: list[dict],
 
     Returns: {sector_selection_pct: %, stock_selection_pct: %, details: {...}}
     """
-    sector_contrib = calculate_sector_contribution(trades)
+    sector_contrib = calculate_sector_contribution(trades, actions)
 
     if not sector_contrib:
         return {
@@ -1553,7 +1565,7 @@ def calculate_sector_vs_stock_attribution(performance_series: list[dict],
     }
 
 
-def build_attribution_waterfall(trades: list[dict]) -> list[dict]:
+def build_attribution_waterfall(trades: list[dict], actions: list[dict] | None = None) -> list[dict]:
     """Build waterfall data: Starting capital → Sector decisions → Stock selection → Final return.
 
     Returns: List of waterfall entries for visualization
@@ -1566,7 +1578,7 @@ def build_attribution_waterfall(trades: list[dict]) -> list[dict]:
         {name: "Final P&L", value: 45000, type: "total"}
     ]
     """
-    sector_contrib = calculate_sector_contribution(trades)
+    sector_contrib = calculate_sector_contribution(trades, actions)
 
     if not sector_contrib:
         return []
@@ -1612,12 +1624,13 @@ def build_attribution_waterfall(trades: list[dict]) -> list[dict]:
 
 
 def compute_attribution_metrics(performance_series: list[dict],
-                               trades: list[dict]) -> dict:
+                               trades: list[dict],
+                               actions: list[dict] | None = None) -> dict:
     """Compute all Phase 2 attribution metrics at once."""
-    sector_contrib = calculate_sector_contribution(trades)
-    stock_contrib = calculate_stock_contribution(trades)
-    sector_vs_stock = calculate_sector_vs_stock_attribution(performance_series, trades)
-    waterfall = build_attribution_waterfall(trades)
+    sector_contrib = calculate_sector_contribution(trades, actions)
+    stock_contrib = calculate_stock_contribution(trades, actions)
+    sector_vs_stock = calculate_sector_vs_stock_attribution(performance_series, trades, actions)
+    waterfall = build_attribution_waterfall(trades, actions)
 
     # Sort contributions
     top_stocks = sorted(
@@ -1658,12 +1671,12 @@ def compute_attribution_metrics(performance_series: list[dict],
 # Phase 3: Trade Analytics
 # ─────────────────────────────────────────────────────────────────────────────
 
-def compute_trade_analytics(trades: list[dict]) -> dict:
+def compute_trade_analytics(trades: list[dict], actions: list[dict] | None = None) -> dict:
     """Phase 3: Trade quality metrics (win rate, profit factor, best/worst trades)."""
     from app.services.engine import compute_round_trips
     from app.services.securities import classify
 
-    round_trips = compute_round_trips(trades)
+    round_trips = compute_round_trips(trades, actions)
 
     if not round_trips:
         return {"error": "No closed trades"}
