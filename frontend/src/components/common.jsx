@@ -34,6 +34,26 @@ export function ErrorBox({ error }) {
   return <div className="err">⚠ {String(error.message || error)}</div>
 }
 
+// Profit/loss colours and signed money, shared by the tables and the charts.
+export const UP = 'var(--up, #0f7a5a)'
+export const DOWN = 'var(--down, #c0392b)'
+export const money = (v) => (Number(v) >= 0 ? inr(Number(v)) : `-${inr(-Number(v))}`)
+
+// One named export of a module that downloads on first use.
+export const lazyNamed = (load, name) => React.lazy(() => load().then((m) => ({ default: m[name] })))
+
+// Holds a chart's space while the chart code downloads. If that download fails (offline, or a new
+// version was deployed while this tab was open) only the chart is lost, not the whole page.
+export class ChartBox extends React.Component {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  render() {
+    const { height, children } = this.props
+    if (this.state.failed) return <div className="empty">This chart could not load. Refresh the page to try again.</div>
+    return <React.Suspense fallback={<div style={{ minHeight: height }}><Loading what="chart" /></div>}>{children}</React.Suspense>
+  }
+}
+
 export function useAsync(fn, deps) {
   const [state, setState] = React.useState({ loading: true, data: null, error: null })
   React.useEffect(() => {

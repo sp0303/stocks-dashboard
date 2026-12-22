@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react'
 import { api, inrFull, pct } from '../api.js'
-import { Loading, ErrorBox, useAsync } from './common.jsx'
-import StockDetailDrawer from './StockDetailDrawer.jsx'
+import { Loading, ErrorBox, useAsync, ChartBox } from './common.jsx'
+
+const StockDetailDrawer = React.lazy(() => import('./StockDetailDrawer.jsx'))
 
 // Common sectors offered as datalist suggestions when overriding a symbol's
 // classification. Free text is still allowed — this is just for convenience.
@@ -164,8 +165,10 @@ export default function Watchlist({ scope, id, title = 'Watchlist', readOnly = f
       {err && <div className="err" style={{ marginBottom: 10 }}>⚠ {err}</div>}
 
       {open && (
-        <StockDetailDrawer symbol={open.symbol} row={open} onClose={() => setOpen(null)}
-          onUpdate={readOnly ? undefined : (patch) => updateEntry(open.symbol, patch)} />
+        <ChartBox>
+          <StockDetailDrawer symbol={open.symbol} row={open} onClose={() => setOpen(null)}
+            onUpdate={readOnly ? undefined : (patch) => updateEntry(open.symbol, patch)} />
+        </ChartBox>
       )}
 
       {w.loading ? <Loading what="watchlist" /> : w.error ? <ErrorBox error={w.error} /> :

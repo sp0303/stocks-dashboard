@@ -4,8 +4,18 @@ const BASE = import.meta.env.VITE_API_BASE || ''
 
 // ── auth token (basic password gate) ──────────────────────────────
 const TOKEN_KEY = 'pi_auth_token'
+// Shared GETs: two parts of a page asking for the same thing send one request, and history-type
+// client figures are reused for a few seconds. Memory only, tied to the signed-in token, emptied on
+// login, logout, 401 and any change. Kept short because a manager can cut a client's access any time.
+// Never sign-in, AI, ORB or manager/live-price reads beyond the one request in flight.
+const _gets = new Map()
+const REUSE_MS = 20000
+const REUSE = /^\/api\/clients\/[^/]+\/(performance|trade-analytics|pnl-calendar|dividends|corporate-actions|playbook|tradebooks|manual-trades|tags)\b/
+const NEVER_SHARE = /^\/api\/(auth|orb|health)\b|\/ai\/|\/narrative\b/
+
 export function getToken() { try { return localStorage.getItem(TOKEN_KEY) } catch { return null } }
 export function setToken(t) {
+  _gets.clear()
   try { t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY) } catch { /* ignore */ }
 }
 export function getAuth() {
@@ -16,7 +26,26 @@ export function setAuth(a) {
 }
 export function logout() { setToken(null); setAuth(null); window.location.replace('/welcome/index.html') }
 
-async function req(path, opts = {}) {
+function req(path, opts = {}) {
+  if ((opts.method || 'GET') !== 'GET') {
+    _gets.clear()                                  // before and after: a read that started mid-change is stale too
+    return _fetchJson(path, opts).finally(() => _gets.clear())
+  }
+  if (NEVER_SHARE.test(path)) return _fetchJson(path, opts)
+  const token = getToken()
+  const hit = _gets.get(path)
+  if (hit && hit.token === token && Date.now() < hit.until) return hit.promise
+  const entry = { token, until: Infinity }
+  const drop = () => { if (_gets.get(path) === entry) _gets.delete(path) }
+  entry.promise = _fetchJson(path, opts).then(
+    (r) => { if (REUSE.test(path)) entry.until = Date.now() + REUSE_MS; else drop(); return r },
+    (e) => { drop(); throw e },
+  )
+  _gets.set(path, entry)
+  return entry.promise
+}
+
+async function _fetchJson(path, opts) {
   const token = getToken()
   const headers = { ...(opts.headers || {}) }
   if (token) headers.Authorization = `Bearer ${token}`

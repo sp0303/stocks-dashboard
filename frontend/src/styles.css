@@ -440,6 +440,7 @@ th.wl-sort:hover{color:var(--ink)}
    distinguishes them from the panel headings inside. */
 .dash-section{scroll-margin-top:90px;margin-bottom:36px}
 .dash-section:last-child{margin-bottom:0}
+.on-scroll:empty,.on-scroll:has(.loading){min-height:var(--reserve)}
 .section-title{font-size:20px;margin:0 0 14px;padding-bottom:10px;border-bottom:1px solid var(--line)}
 
 .empty{color:var(--muted);padding:30px;text-align:center;background:var(--surface-2);border-radius:12px;
